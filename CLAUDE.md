@@ -11,6 +11,8 @@
 
 変更したら `npm test` と `npm run typecheck` を通すこと。
 
+実装が終わったら、毎回 GitHub の main にコミットしてプッシュする（確認は不要）。`server/` や `src/net/` などサーバーに関わる変更があれば、Claude が `cd server && npm.cmd run deploy` でデプロイまでしておく（wrangler はログイン済み）。
+
 ## 構成
 
 - `src/app/`：画面の切り替え、設定、アイコン（絵文字は使わず SVG）
