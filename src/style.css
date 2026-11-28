@@ -74,6 +74,10 @@ i[data-icon] { display: inline-block; width: 1.4em; height: 1.4em; flex: none; }
 .panel.wide { width: min(640px, 100%); }
 .panel-title { margin: 0; font: 400 34px/1.1 var(--font-display); letter-spacing: .04em; }
 .panel .back { position: absolute; left: 16px; top: 16px; }
+/* もどるボタンと題名が重ならないように */
+.panel .back ~ .panel-title { padding: 0 52px; text-align: center; }
+@media (max-width: 420px) { .panel-title { font-size: 28px; } }
+p, li, .note { text-wrap: pretty; }
 .menu { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 280px; }
 .menu.row { flex-direction: row; max-width: none; justify-content: center; flex-wrap: wrap; }
 
@@ -262,6 +266,7 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 }
 #countdown { position: absolute; left: 0; right: 0; top: 8%; height: 40%; display: flex; align-items: center; justify-content: center; opacity: 0; font: 400 clamp(90px, 22vw, 200px)/1 var(--font-display); color: var(--sun); }
 #countdown.show { animation: countIn .9s cubic-bezier(.2,1.4,.4,1) forwards; }
+#countdown.word { font-size: clamp(44px, 12vw, 120px); padding: 0 16px; text-align: center; text-wrap: balance; }
 @keyframes countIn { 0% { opacity: 0; transform: scale(3); } 25% { opacity: 1; transform: scale(.9); } 40% { transform: scale(1.05); } 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(.8); } }
 #crosshair { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; transform: translate(-50%, -50%); opacity: 0; transition: opacity .2s; }
 #crosshair.show { opacity: 1; }
@@ -320,6 +325,16 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 #stick { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 5; }
 #stick::before { content: ""; position: absolute; left: -62px; top: -62px; width: 124px; height: 124px; border-radius: 50%; border: 4px solid rgba(29,37,70,.7); background: rgba(255,250,240,.35); }
 #stickKnob { position: absolute; left: -28px; top: -28px; width: 56px; height: 56px; border-radius: 50%; border: 4px solid var(--ink); background: var(--paper); box-shadow: 0 4px 0 var(--ink); }
+
+/* たて持ちのせまい画面：ダッシュのゲージを左下に小さく出して、ボタンと重ならないようにする */
+@media (max-width: 600px) {
+  #tagHud.touch .hud-bottom { align-items: flex-start; left: calc(var(--safe-l, 0px) + 10px); right: auto; }
+  #tagHud.touch #stamina { transform: scale(.85); transform-origin: left bottom; padding: 5px 9px; }
+  #tagHud.touch #stamina .cells { gap: 2px; }
+  #tagHud.touch #stamina .cells i { width: 6px; height: 14px; border-width: 1.5px; border-radius: 3px; }
+  #tagHud.touch .stamina-text { display: none; }
+  #tagHud.touch #hint { max-width: calc(100vw - 240px); white-space: normal; font-size: 12px; padding: 5px 12px; border-radius: 14px; }
+}
 
 #rotateHint { display: none; }
 

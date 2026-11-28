@@ -28,6 +28,18 @@ const MODEL_SCALE = 0.82;
 const PIVOT_Y = 0.5;
 /** ふちどりの太さ（モデルの元の大きさで） */
 const OUTLINE_WIDTH = 0.03;
+/** こん棒をにぎる右手の位置（足もとから。+z が前、+x が右） */
+const CLUB_SHOULDER = { x: 0.42, y: 0.72, z: 0.05 };
+/** こん棒の角度（x まわり。0 で真上、+ で前へ倒れる）。かまえ・ふりかぶり（頭のうしろ）・ふりおろし（前の下） */
+const CLUB_REST = -0.35;
+const CLUB_BACK = -1.15;
+const CLUB_HIT = 1.95;
+/** 先を体の前のまんなかへ寄せるかたむき */
+const CLUB_TILT = 0.35;
+
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+const easeOut = (t: number): number => 1 - (1 - t) * (1 - t);
+const easeIn = (t: number): number => t * t;
 
 export class KabukunLibrary {
   private constructor(private readonly container: AssetContainer, private readonly scene: Scene) {}
@@ -70,6 +82,8 @@ export interface KabukunPose {
   blink: boolean;
   /** パンチの振り 1 → 0 */
   punch: number;
+  /** こん棒の振り 1 → 0（0 ならこん棒をしまう） */
+  swing?: number;
   /** 狙われていてびっくり */
   scared: boolean;
   sprint: boolean;
@@ -108,6 +122,9 @@ export class KabukunActor {
   private smiling = false;
   private ouch = 0;
   private lastHp = -1;
+  /** こん棒（にぎる所が回転の中心） */
+  private readonly club: TransformNode;
+  private readonly clubMeshes: Mesh[] = [];
 
   constructor(scene: Scene, roots: TransformNode[], groups: AnimationGroup[], colorHex: string, outline: boolean) {
     this.root = new TransformNode('kabukun', scene);
@@ -177,7 +194,65 @@ export class KabukunActor {
       s.isPickable = false;
       this.stars.push(s);
     }
+    this.club = this.buildClub(scene, outline);
     this.play('idle');
+  }
+
+  /** 木のこん棒。にぎりから先へ（+Y）のびて、先が太い */
+  private buildClub(scene: Scene, outline: boolean): TransformNode {
+    const pivot = new TransformNode('club', scene);
+    pivot.parent = this.root;
+    pivot.position.set(CLUB_SHOULDER.x, CLUB_SHOULDER.y, CLUB_SHOULDER.z);
+    const wood = new StandardMaterial('clubWood', scene);
+    wood.diffuseColor = Color3.FromHexString('#b67a3e');
+    wood.specularColor = new Color3(0.12, 0.1, 0.08);
+    const dark = new StandardMaterial('clubDark', scene);
+    dark.diffuseColor = Color3.FromHexString('#6e4322');
+    dark.specularColor = new Color3(0.05, 0.05, 0.05);
+    const grip = MeshBuilder.CreateCylinder('clubGrip', { height: 0.34, diameter: 0.085, tessellation: 10 }, scene);
+    grip.material = dark;
+    grip.position.y = 0.06;
+    const head = MeshBuilder.CreateCylinder('clubHead', { height: 0.62, diameterTop: 0.27, diameterBottom: 0.1, tessellation: 12 }, scene);
+    head.material = wood;
+    head.position.y = 0.52;
+    const cap = MeshBuilder.CreateSphere('clubCap', { diameter: 0.27, segments: 8 }, scene);
+    cap.material = wood;
+    cap.position.y = 0.83;
+    cap.scaling.y = 0.6;
+    for (const m of [grip, head, cap]) {
+      m.parent = pivot;
+      m.isPickable = false;
+      this.clubMeshes.push(m);
+      if (outline) {
+        const hull = m.clone(`${m.name}-hull`, pivot);
+        hull.material = outlineMaterial(scene, 0.025);
+        // 自分で作った模型は左右反転していない
+        setBackOnly(hull, false);
+        hull.isPickable = false;
+        this.clubMeshes.push(hull);
+      }
+    }
+    pivot.setEnabled(false);
+    return pivot;
+  }
+
+  /**
+   * こん棒を振る。u は振りはじめからの進み（0 → 1）。
+   * ふりかぶる（0〜0.15）→ 前へふりおろす（〜0.38）→ そのまま止めて、しまう（〜1）
+   */
+  private updateClub(swing: number): void {
+    const on = swing > 0.001;
+    this.club.setEnabled(on);
+    if (!on) return;
+    const u = 1 - swing;
+    let a: number;
+    if (u < 0.15) a = lerp(CLUB_REST, CLUB_BACK, easeOut(u / 0.15));
+    else if (u < 0.38) a = lerp(CLUB_BACK, CLUB_HIT, easeIn((u - 0.15) / 0.23));
+    else a = CLUB_HIT - Math.sin(Math.min(1, (u - 0.38) / 0.15) * Math.PI) * 0.15;
+    // 真上から少し内がわへ（体の前で当たるように）ななめにふる
+    this.club.rotation.set(a, 0, CLUB_TILT);
+    const grow = Math.min(1, u / 0.1) * (u > 0.85 ? Math.max(0, 1 - (u - 0.85) / 0.15) : 1);
+    this.club.scaling.setAll(Math.max(0.01, grow));
   }
 
   get allMeshes(): readonly AbstractMesh[] {
@@ -258,10 +333,12 @@ export class KabukunActor {
     this.body.position.y = down ? 0.38 : PIVOT_Y - sink;
 
     this.updateFace(dt, pose);
+    this.updateClub(pose.alive && !pose.flinging ? (pose.swing ?? 0) : 0);
 
     // 無敵の点滅
     const visible = !pose.blink || Math.floor(this.t * 12) % 2 === 0;
     for (const m of this.meshes) m.isVisible = visible;
+    for (const m of this.clubMeshes) m.isVisible = visible;
 
     // スタンの星
     for (let i = 0; i < this.stars.length; i++) {

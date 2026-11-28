@@ -1,7 +1,8 @@
 /**
  * 操作の入力（キーボード・マウス・タッチ）。
  *  - パソコン: WASD / 矢印で移動、Shift ダッシュ、Space ジャンプ、左クリック / F でパンチ・ロケット、
- *    マウスで視点（画面をクリックするとマウスを固定）、Q / E で視点を回す
+ *    マウスで視点（画面をクリックするとマウスを固定）、Q / E で視点を回す。
+ *    マウスを固定できないとき（ブラウザが断ったとき）は、ドラッグで見回し、クリックでパンチ・ロケット
  *  - スマホ: 画面の左をなぞるとアナログスティック（端まで倒すとダッシュ）、右をなぞると視点、
  *    右をタップでパンチ・ロケット、ボタンでジャンプ・ダッシュ・行動
  */
@@ -27,6 +28,12 @@ export class Input {
   private lookLast = { x: 0, y: 0 };
   private lookStart = { x: 0, y: 0, t: 0 };
   private touchSprint = false;
+  /** マウスの固定がうまくいかなかった（ドラッグで見回す） */
+  private lockFailed = false;
+  /** 最後に固定を断られた時刻（すぐに頼み直すと、また断られる） */
+  private lockFailedAt = -1e9;
+  /** 固定できないときのドラッグ（押した位置と、動かした量） */
+  private drag: { x: number; y: number; moved: number; button: number } | null = null;
   private enabled = false;
   /** タッチで遊んでいるか（最後に使ったのがタッチか） */
   touchMode = matchMedia('(pointer: coarse)').matches;
@@ -42,8 +49,11 @@ export class Input {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
-    canvas.addEventListener('mousedown', this.onMouseDown);
-    document.addEventListener('mousemove', this.onMouseMove);
+    // マウスは pointer イベントで受ける（Babylon が pointerdown で preventDefault するので、mousedown は来ない）
+    canvas.addEventListener('pointerdown', this.onMouseDown);
+    document.addEventListener('pointermove', this.onMouseMove);
+    window.addEventListener('pointerup', this.onMouseUp);
+    document.addEventListener('pointerlockerror', this.onLockError);
     canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
     canvas.addEventListener('touchmove', this.onTouchMove, { passive: false });
     canvas.addEventListener('touchend', this.onTouchEnd, { passive: false });
@@ -61,6 +71,7 @@ export class Input {
       this.stickVec = { x: 0, y: 0 };
       this.touchSprint = false;
       this.jumpQ = this.actionQ = false;
+      this.drag = null;
       this.showStick(false);
       if (document.pointerLockElement) document.exitPointerLock();
     }
@@ -120,22 +131,66 @@ export class Input {
     this.keys.clear();
   };
 
-  private readonly onMouseDown = (e: MouseEvent): void => {
-    if (!this.enabled) return;
+  private readonly onMouseDown = (e: PointerEvent): void => {
+    if (!this.enabled || e.pointerType === 'touch') return;
     this.setTouch(false);
     if (document.pointerLockElement !== this.canvas) {
-      // 1 回目のクリックはマウスの固定だけ（誤ってロケットを撃たないように）
-      this.canvas.requestPointerLock?.();
+      // まず固定を頼む（固定できたら、このクリックは固定だけ。誤ってロケットを撃たないように）。
+      // はなすまでに固定できなければ、ドラッグで見回す・クリックで行動にする
+      if (performance.now() - this.lockFailedAt > 2500) this.requestLock();
+      this.drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
       return;
     }
     if (e.button === 0) this.actionQ = true;
     if (e.button === 2) this.jumpQ = true;
   };
 
-  private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.enabled || document.pointerLockElement !== this.canvas) return;
-    this.lookDX += e.movementX * 0.0025 * this.sensitivity;
-    this.lookDY += e.movementY * 0.0025 * this.sensitivity;
+  private requestLock(): void {
+    try {
+      const r = this.canvas.requestPointerLock() as unknown;
+      // 新しいブラウザは Promise を返す（断られたら reject）
+      if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => this.onLockError());
+    } catch {
+      this.onLockError();
+    }
+  }
+
+  private readonly onLockError = (): void => {
+    this.lockFailed = true;
+    this.lockFailedAt = performance.now();
+  };
+
+  private readonly onMouseUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
+    const d = this.drag;
+    this.drag = null;
+    if (!d || !this.enabled || e.button !== d.button) return;
+    // 固定できた → このクリックは固定のためだけ
+    if (document.pointerLockElement === this.canvas) {
+      this.lockFailed = false;
+      return;
+    }
+    this.lockFailed = true;
+    if (d.moved < 8) {
+      if (d.button === 0) this.actionQ = true;
+      if (d.button === 2) this.jumpQ = true;
+    }
+  };
+
+  private readonly onMouseMove = (e: PointerEvent): void => {
+    if (!this.enabled || e.pointerType === 'touch') return;
+    if (document.pointerLockElement === this.canvas) {
+      this.lookDX += e.movementX * 0.0025 * this.sensitivity;
+      this.lookDY += e.movementY * 0.0025 * this.sensitivity;
+      return;
+    }
+    const d = this.drag;
+    if (!d) return;
+    // ドラッグで見回す（固定したときより少し大きく回す）
+    d.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+    if (d.moved < 8) return;
+    this.lookDX += e.movementX * 0.005 * this.sensitivity;
+    this.lookDY += e.movementY * 0.005 * this.sensitivity;
   };
 
   private readonly onTouchStart = (e: TouchEvent): void => {
@@ -259,6 +314,11 @@ export class Input {
     return p;
   }
 
+  /** マウスを固定できない（ドラッグで見回している） */
+  get lockUnavailable(): boolean {
+    return this.lockFailed;
+  }
+
   get pointerLocked(): boolean {
     return document.pointerLockElement === this.canvas;
   }
@@ -267,6 +327,8 @@ export class Input {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
-    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('pointermove', this.onMouseMove);
+    window.removeEventListener('pointerup', this.onMouseUp);
+    document.removeEventListener('pointerlockerror', this.onLockError);
   }
 }

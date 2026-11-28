@@ -109,7 +109,7 @@ describe('ダメージとふっとび', () => {
 });
 
 describe('パンチとロケット', () => {
-  it('となりの人をパンチすると、相手がふっとんで着地後に動けなくなる', () => {
+  it('となりの人をパンチすると、こん棒を振って、相手がふっとんで着地後に動けなくなる', () => {
     const sim = makeSim(TWO);
     clearHayatos(sim);
     const [a, b] = sim.players;
@@ -120,6 +120,10 @@ describe('パンチとロケット', () => {
     sim.step();
     a.input = NO_INPUT;
     expect(b.flinging).toBe(true);
+    expect(a.swingAnim).toBeGreaterThan(0.9);
+    // こん棒は 0.5 秒ほどでしまう
+    for (let i = 0; i < 40; i++) sim.step();
+    expect(a.swingAnim).toBe(0);
     for (let i = 0; i < 60 * 6 && b.flinging; i++) sim.step();
     expect(b.stun).toBeGreaterThan(0);
     expect(b.hp).toBe(C.MAX_HP);
@@ -141,9 +145,60 @@ describe('パンチとロケット', () => {
     p.input = { ...NO_INPUT, action: true, aim: { x: 0, y: 0, z: 1 } };
     sim.step();
     p.input = NO_INPUT;
+    // ロケットを撃つときは、こん棒は出さない
+    expect(p.swingAnim).toBe(0);
     for (let i = 0; i < 30; i++) sim.step();
     expect(sim.hayatos.includes(h)).toBe(false);
     expect(sim.hearts.length).toBe(1);
+    // ハートを拾うと HP が全回復する
+    p.hp = 1;
+    p.pos.x = sim.hearts[0].pos.x;
+    p.pos.z = sim.hearts[0].pos.z;
+    sim.step();
+    expect(p.hp).toBe(C.MAX_HP);
+    expect(sim.hearts.length).toBe(0);
+  });
+
+  it('少し下・少し横をねらっても、空のハヤトへロケットが向かう（ねらいの手助け）', () => {
+    const sim = makeSim();
+    clearHayatos(sim);
+    const p = sim.players[0];
+    p.rockets = 1;
+    const h = sim.spawnHayato('red', { x: p.pos.x + 1.5, z: p.pos.z + 10 });
+    h.pos.y = p.pos.y + 4;
+    h.stun = 99;
+    // カメラは少し下向き（地面をねらっている）
+    const l = Math.hypot(0, -0.35, 1);
+    p.input = { ...NO_INPUT, action: true, aim: { x: 0, y: -0.35 / l, z: 1 / l } };
+    sim.step();
+    p.input = NO_INPUT;
+    for (let i = 0; i < 40; i++) sim.step();
+    expect(sim.hayatos.includes(h)).toBe(false);
+    // 動いているハヤトにも、先回りしてねらうので当たる
+    let hits = 0;
+    for (let k = 0; k < 6; k++) {
+      p.rockets = 1;
+      p.rocketCd = 0;
+      const m = sim.spawnHayato('red', { x: p.pos.x - 4 + k * 1.5, z: p.pos.z + 14 });
+      m.pos.y = p.pos.y + 3;
+      for (let i = 0; i < 20; i++) sim.step();
+      p.input = { ...NO_INPUT, action: true, aim: { x: 0, y: -0.3, z: 0.95 } };
+      sim.step();
+      p.input = NO_INPUT;
+      for (let i = 0; i < 50; i++) sim.step();
+      if (!sim.hayatos.includes(m)) hits++;
+      for (const o of [...sim.hayatos]) sim.hayatos.splice(sim.hayatos.indexOf(o), 1);
+      p.hp = C.MAX_HP;
+      p.alive = true;
+    }
+    expect(hits).toBeGreaterThanOrEqual(5);
+    // 真うしろのハヤトには向かない
+    const q = sim.players[0];
+    q.rockets = 1;
+    q.rocketCd = 0;
+    const back = sim.spawnHayato('red', { x: q.pos.x, z: q.pos.z - 10 });
+    back.pos.y = q.pos.y + 1;
+    expect(sim.assistAim(q, { x: 0, y: 0, z: 1 })).toEqual({ x: 0, y: 0, z: 1 });
   });
 });
 

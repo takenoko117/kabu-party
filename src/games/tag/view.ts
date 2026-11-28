@@ -585,6 +585,7 @@ export class TagView {
         alive: p.alive,
         blink: p.alive && p.invuln > 0 && !p.flinging,
         punch: p.punchAnim,
+        swing: p.swingAnim,
         scared,
         sprint: p.sprinting,
         hp: p.hp,

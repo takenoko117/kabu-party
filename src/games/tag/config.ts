@@ -152,6 +152,8 @@ export const ZONE_HIT_DIST = 0.6;
 export const PUNCH_RANGE = 2.2;
 export const PUNCH_HEIGHT = 1.6;
 export const PUNCH_COOLDOWN = 2.5;
+/** こん棒を振る見た目の速さ（1 秒あたり。2.2 で約 0.45 秒） */
+export const SWING_ANIM_RATE = 2.2;
 /** パンチで相手が動けない時間（着地してから） */
 export const PUNCH_STUN = 3;
 export const PUNCH_KNOCK = KNOCKBACK;
@@ -167,6 +169,9 @@ export const ROCKET_SPEED = 30;
 export const ROCKET_RANGE = 70;
 export const ROCKET_COOLDOWN = 0.7;
 export const ROCKET_HIT_RADIUS = 0.9;
+/** ロケットのねらいを助ける角度（ラジアン。左右・上下。この中に見えるハヤトがいれば、そちらへ飛ぶ） */
+export const ROCKET_ASSIST_YAW = 0.3;
+export const ROCKET_ASSIST_PITCH = 0.9;
 export const ROCKET_STUN_RADIUS = 4;
 export const ROCKET_STUN = 1.5;
 export const ROCKET_HAYATO_STUN = 2.5;

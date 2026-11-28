@@ -125,6 +125,25 @@ describe('オンラインの同期', () => {
     guest.sim.step(C.SIM_DT);
     guest.net.update(C.SIM_DT, true);
     expect(host.sim.players[1].pendingAction).not.toBeNull();
+    // ロケットを持っていなければ、返事を待たずに自分の画面でこん棒を振る
+    expect(guest.sim.players[1].swingAnim).toBeGreaterThan(0.9);
+  });
+
+  it('ホストがこん棒を振ると、ゲストの画面でも振る', () => {
+    const relay = new FakeRelay();
+    const host = makeSide('host', 0, relay);
+    const guest = makeSide('guest', 1, relay);
+    host.sim.players[0].input = { ...NO_INPUT, action: true };
+    for (let i = 0; i < 8; i++) {
+      host.sim.step(C.SIM_DT);
+      host.sim.players[0].input = NO_INPUT;
+      host.net.collect(host.sim.events);
+      host.sim.events.length = 0;
+      host.net.update(C.SIM_DT, true);
+      guest.sim.step(C.SIM_DT);
+      guest.net.update(C.SIM_DT, true);
+    }
+    expect(guest.sim.players[0].swingAnim).toBeGreaterThan(0.5);
   });
 
   it('足かせありなら、ゲストが走っても鎖の長さほどしか離れず、ホストの画面でもつながっている', () => {

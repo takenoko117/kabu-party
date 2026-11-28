@@ -198,10 +198,15 @@ export class TagHud {
       this.countdownEl.className = '';
       return;
     }
-    this.countdownEl.innerHTML = `<span class="outline">${text}</span>`;
+    // 空白のところで行を変える（「鎖でつながった！」「にげろ！」）
+    this.countdownEl.innerHTML = text
+      .split(/\s+/)
+      .map((t) => `<span class="outline">${t}</span>`)
+      .join('<br>');
     this.countdownEl.className = '';
     void this.countdownEl.offsetWidth;
-    this.countdownEl.className = 'show';
+    // 数字より長いことば（「にげろ！」など）は小さめにして、せまい画面でもはみ出さない
+    this.countdownEl.className = text.length > 2 ? 'show word' : 'show';
   }
 
   feed(html: string): void {

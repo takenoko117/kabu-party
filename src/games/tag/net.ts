@@ -302,6 +302,8 @@ export class TagNet {
     // 出来事（演出用）。自分のふっとびは自分の画面で動かす
     for (const e of s.ev) {
       if ((e.t === 'punch' || e.t === 'whiff' || e.t === 'rocket_fire') && sim.players[e.p]) sim.players[e.p].punchAnim = 1;
+      // こん棒（自分の画面ですでに振っていれば、振り直さない）
+      if ((e.t === 'punch' || e.t === 'whiff') && sim.players[e.p] && sim.players[e.p].swingAnim < 0.4) sim.players[e.p].swingAnim = 1;
       // 自分の動きの音（ジャンプ・着地・息切れ）は自分の画面で鳴らしているので除く
       if ((e.t === 'jump' || e.t === 'land' || e.t === 'exhausted') && e.p === this.selfId) continue;
       this.inbox.push(e);

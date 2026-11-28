@@ -671,7 +671,7 @@ export class TagGame {
       const target = sim.punchTarget(me);
       if (target) hud.hint(`${touch ? 'タップ' : 'クリック / F'} で <b>${target.setup.name}</b> をパンチ`);
       else if (me.rockets > 0) hud.hint(`${touch ? 'タップ' : 'クリック / F'} でロケット発射（のこり ${me.rockets}）`);
-      else if (!touch && !this.svc.input.pointerLocked) hud.hint('画面をクリックするとマウスで見回せる');
+      else if (!touch && !this.svc.input.pointerLocked) hud.hint(this.svc.input.lockUnavailable ? 'ドラッグで見回す・クリックでパンチ' : '画面をクリックするとマウスで見回せる');
       else hud.hint('');
       hud.setCrosshair(!target && me.rockets > 0);
     } else {

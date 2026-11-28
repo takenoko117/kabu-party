@@ -69,6 +69,8 @@ export class TagPlayer {
   rocketCd = 0;
   /** パンチの振り（描画用。打った瞬間 1 から 0 へ） */
   punchAnim = 0;
+  /** こん棒の振り（描画用。なぐった・空振りした瞬間 1 から 0 へ） */
+  swingAnim = 0;
   /** 隕石ハヤトに狙われる「じっとしている」判定 */
   stillAnchor: Vec2;
   stillT = 0;
@@ -407,6 +409,7 @@ export class TagSim {
     p.punchCd = Math.max(0, p.punchCd - dt);
     p.rocketCd = Math.max(0, p.rocketCd - dt);
     p.punchAnim = Math.max(0, p.punchAnim - dt * 3);
+    p.swingAnim = Math.max(0, p.swingAnim - dt * C.SWING_ANIM_RATE);
     if (p.flinging) {
       this.flingStep(p, dt);
       return;
@@ -481,7 +484,11 @@ export class TagSim {
 
     // 行動（パンチ / ロケット）。ゲストはホストに判定してもらう
     if (inp.action) {
-      if (this.role === 'guest') this.actionRequests.push({ ...inp.aim });
+      if (this.role === 'guest') {
+        this.actionRequests.push({ ...inp.aim });
+        // ロケットを撃たないときは、返事を待たずにこん棒を振って見せる
+        if ((this.punchTarget(p) || p.rockets <= 0) && p.swingAnim < 0.4) p.swingAnim = 1;
+      }
       else this.doAction(p);
     }
 
@@ -497,6 +504,7 @@ export class TagSim {
     p.punchCd = Math.max(0, p.punchCd - dt);
     p.rocketCd = Math.max(0, p.rocketCd - dt);
     p.punchAnim = Math.max(0, p.punchAnim - dt * 3);
+    p.swingAnim = Math.max(0, p.swingAnim - dt * C.SWING_ANIM_RATE);
     if (p.flinging) {
       p.flingT += dt;
       return;
@@ -685,6 +693,7 @@ export class TagSim {
       if (p.punchCd > 0) return;
       p.punchCd = C.PUNCH_COOLDOWN;
       p.punchAnim = 1;
+      p.swingAnim = 1;
       const dx = target.pos.x - p.pos.x;
       const dz = target.pos.z - p.pos.z;
       const l = Math.hypot(dx, dz) || 1;
@@ -701,7 +710,7 @@ export class TagSim {
       p.rocketCd = C.ROCKET_COOLDOWN;
       const a = p.input.aim;
       const l = Math.hypot(a.x, a.y, a.z) || 1;
-      const dir = { x: a.x / l, y: a.y / l, z: a.z / l };
+      const dir = this.assistAim(p, { x: a.x / l, y: a.y / l, z: a.z / l });
       p.yaw = Math.atan2(dir.x, dir.z);
       const id = this.nextId++;
       this.rockets.push({
@@ -718,8 +727,49 @@ export class TagSim {
       // 空振り
       p.punchCd = 0.5;
       p.punchAnim = 1;
+      p.swingAnim = 1;
       this.events.push({ t: 'whiff', p: p.id });
     }
+  }
+
+  /**
+   * ロケットのねらいを助ける。ねらった向きの近く（左右は C.ROCKET_ASSIST_YAW、上下は C.ROCKET_ASSIST_PITCH 以内）に
+   * 見えているハヤトがいれば、そのハヤトへ向ける（スマホでも、空のハヤトに当てやすいように）。いなければそのまま
+   */
+  assistAim(p: TagPlayer, dir: Vec3): Vec3 {
+    const ox = p.pos.x;
+    const oy = p.pos.y + 1.0;
+    const oz = p.pos.z;
+    let best: Vec3 | null = null;
+    let bestScore = Infinity;
+    const yaw0 = Math.atan2(dir.x, dir.z);
+    const pitch0 = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
+    for (const h of this.hayatos) {
+      const cy = h.kind === 'blue' ? h.pos.y + h.size / 2 : h.pos.y;
+      const dx = h.pos.x - ox;
+      const dy = cy - oy;
+      const dz = h.pos.z - oz;
+      const d = Math.hypot(dx, dy, dz);
+      if (d < 1 || d > C.ROCKET_RANGE) continue;
+      let dyaw = Math.atan2(dx, dz) - yaw0;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      const dpitch = Math.atan2(dy, Math.hypot(dx, dz)) - pitch0;
+      if (Math.abs(dyaw) > C.ROCKET_ASSIST_YAW || Math.abs(dpitch) > C.ROCKET_ASSIST_PITCH) continue;
+      const score = Math.abs(dyaw) / C.ROCKET_ASSIST_YAW + Math.abs(dpitch) / C.ROCKET_ASSIST_PITCH;
+      if (score >= bestScore) continue;
+      // 壁の向こうのハヤトには向けない
+      const f = this.physics.raySolid(ox, oy, oz, h.pos.x, cy, h.pos.z);
+      if (f !== null && f < 0.97) continue;
+      bestScore = score;
+      // 動いているハヤトは、ロケットが着くころの場所をねらう（止まっている間はそのまま）
+      const lead = h.stun > 0 ? 0 : d / C.ROCKET_SPEED;
+      const lx = dx + h.vx * lead;
+      const lz = dz + h.vz * lead;
+      const ld = Math.hypot(lx, dy, lz) || 1;
+      best = { x: lx / ld, y: dy / ld, z: lz / ld };
+    }
+    return best ?? dir;
   }
 
   /** パンチが届く人がいるか（HUD の案内用） */
