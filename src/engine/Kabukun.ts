@@ -5,6 +5,7 @@
 import {
   Color3,
   LoadAssetContainerAsync,
+  Mesh,
   MeshBuilder,
   Quaternion,
   TransformNode,
@@ -12,7 +13,6 @@ import {
   type AbstractMesh,
   type AnimationGroup,
   type AssetContainer,
-  type Mesh,
   type MorphTarget,
   type PBRMaterial,
   type Scene,
@@ -20,12 +20,14 @@ import {
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { blobShadow, star } from './textures';
-import { INK } from './Stage3D';
+import { outlineMaterial, setBackOnly } from './outline';
 
 /** モデルの大きさの倍率（元の高さ 1.4 m・幅 1.8 m） */
 const MODEL_SCALE = 0.82;
 /** 回転の中心（体のまんなかの高さ）。ふっとびの回転で地面にめり込まないように */
 const PIVOT_Y = 0.5;
+/** ふちどりの太さ（モデルの元の大きさで） */
+const OUTLINE_WIDTH = 0.03;
 
 export class KabukunLibrary {
   private constructor(private readonly container: AssetContainer, private readonly scene: Scene) {}
@@ -71,7 +73,14 @@ export interface KabukunPose {
   /** 狙われていてびっくり */
   scared: boolean;
   sprint: boolean;
+  /** 残りの HP（減ったら「いたっ」の顔） */
+  hp?: number;
+  /** 勝った（よろこぶ） */
+  won?: boolean;
 }
+
+/** 目と口の表情（モーフの名前 → 0〜1） */
+type Face = Record<string, number>;
 
 type Clip = 'idle' | 'walk' | 'jump' | 'surprised' | 'happy' | 'wave' | 'shake' | 'nod' | 'think' | 'talk';
 
@@ -96,6 +105,9 @@ export class KabukunActor {
   private readonly bodyMats: PBRMaterial[] = [];
   /** 止めてあるときに外から決めるアニメ（タイトル・結果画面） */
   forcedClip: Clip | null = null;
+  private smiling = false;
+  private ouch = 0;
+  private lastHp = -1;
 
   constructor(scene: Scene, roots: TransformNode[], groups: AnimationGroup[], colorHex: string, outline: boolean) {
     this.root = new TransformNode('kabukun', scene);
@@ -117,10 +129,13 @@ export class KabukunActor {
       for (const m of r.getChildMeshes(false)) {
         this.meshes.push(m);
         m.isPickable = false;
-        if (outline && /Body|Arm|Leg/.test(m.name)) {
-          m.renderOutline = true;
-          m.outlineColor = INK;
-          m.outlineWidth = 0.025;
+        // 腕はモデルにふちどりが入っているので、体と脚だけに足す
+        if (outline && /^Kabu_(Body|Leg)/.test(m.name) && m instanceof Mesh) {
+          const hull = m.clone(`${m.name}-hull`, m.parent);
+          hull.material = outlineMaterial(scene, OUTLINE_WIDTH);
+          setBackOnly(hull, true);
+          hull.isPickable = false;
+          this.meshes.push(hull);
         }
         const mgr = (m as Mesh).morphTargetManager;
         if (mgr) {
@@ -190,11 +205,6 @@ export class KabukunActor {
     this.currentName = name;
   }
 
-  private morph(key: string, w: number): void {
-    const m = this.morphs.get(key);
-    if (m) m.influence = w;
-  }
-
   setPosition(x: number, y: number, z: number, yaw: number): void {
     this.root.position.set(x, y, z);
     this.root.rotation.y = yaw;
@@ -247,20 +257,7 @@ export class KabukunActor {
     this.body.position.z = punch * 0.35;
     this.body.position.y = down ? 0.38 : PIVOT_Y - sink;
 
-    // 表情
-    this.blinkT -= dt;
-    let blink = 0;
-    if (this.blinkT < 0) {
-      blink = 1;
-      if (this.blinkT < -0.12) this.blinkT = 2 + Math.random() * 3.5;
-    }
-    const surprised = pose.flinging || pose.scared ? 1 : 0;
-    this.morph('eyes:blink', !pose.alive ? 0 : blink);
-    this.morph('eyes:surprised', surprised);
-    this.morph('eyes:sad', !pose.alive || pose.stunned ? 1 : 0);
-    this.morph('eyes:happy', 0);
-    this.morph('mouth:open', surprised);
-    this.morph('mouth:frown', pose.stunned || !pose.alive ? 1 : 0);
+    this.updateFace(dt, pose);
 
     // 無敵の点滅
     const visible = !pose.blink || Math.floor(this.t * 12) % 2 === 0;
@@ -276,10 +273,56 @@ export class KabukunActor {
     }
   }
 
+  /**
+   * 表情。いちばん大事な気持ちを 1 つ選び、目と口のモーフをなめらかに寄せる。
+   * アウト → しょんぼり、勝ち → にっこり、ふっとび・いたっ → びっくり、くらくら → 目が泳ぐ、
+   * 狙われている → ぎょっ、ふだん → まばたき、走るとはふはふ。
+   */
+  private updateFace(dt: number, pose: KabukunPose): void {
+    if (pose.hp !== undefined) {
+      if (this.lastHp >= 0 && pose.hp < this.lastHp) this.ouch = 0.9;
+      this.lastHp = pose.hp;
+    }
+    this.ouch = Math.max(0, this.ouch - dt);
+    this.blinkT -= dt;
+    const blinking = this.blinkT < 0;
+    if (this.blinkT < -0.13) this.blinkT = 1.8 + Math.random() * 3;
+
+    const eyes: Face = {};
+    const mouth: Face = {};
+    if (this.smiling || pose.won) {
+      eyes.happy = 1;
+      mouth.smile_open = 1;
+    } else if (!pose.alive) {
+      eyes.sad = 1;
+      eyes.half = 0.6;
+      mouth.frown = 1;
+    } else if (pose.flinging || this.ouch > 0) {
+      eyes.surprised = 1;
+      mouth.wide = 1;
+    } else if (pose.stunned) {
+      eyes.half = 1;
+      eyes[Math.sin(this.t * 7) > 0 ? 'look_left' : 'look_right'] = 1;
+      mouth.wide = 0.6;
+    } else if (pose.scared) {
+      eyes.surprised = 1;
+      mouth.small = 1;
+    } else {
+      if (blinking) eyes.blink = 1;
+      if (pose.sprint && pose.speed > 6) mouth.open = 0.5 + 0.5 * Math.abs(Math.sin(this.t * 14));
+      else if (pose.speed < 0.5) mouth.smile = 0.5;
+    }
+    const k = 1 - Math.exp(-dt * 22);
+    for (const [key, tgt] of this.morphs) {
+      const [part, name] = key.split(':');
+      const want = (part === 'eyes' ? eyes : mouth)[name] ?? 0;
+      tgt.influence += (want - tgt.influence) * k;
+    }
+  }
+
   /** 笑顔（結果画面など） */
   smile(on: boolean): void {
-    this.morph('eyes:happy', on ? 1 : 0);
-    this.morph('mouth:smile_open', on ? 1 : 0);
+    this.smiling = on;
   }
 
   setVisible(v: boolean): void {

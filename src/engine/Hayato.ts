@@ -1,181 +1,211 @@
 /**
- * ハヤト（空飛ぶ顔の鬼）の見た目。図形を組み合わせて作るオリジナルのローポリの顔。
- * 上あご（頭）と下あごが分かれていて、レーザーをためるときに口がぱかっと開く。
- *  - red: ふつうのハヤト（はだ色・とがった黒髪・赤いほっぺ）
- *  - blue: 青鬼（青い肌・黄色い目・でかい）
- *  - meteor: 隕石ハヤト（橙の肌・2 本のつの・でかい）
+ * ハヤト（空飛ぶ顔の鬼）の見た目。参照元のゲームと同じローポリの頭（hayatoHeadGeometry）を使う。
+ * 面ごとに色を塗ったフラットシェーディングの 1 枚の模型で、あごの回転を 1 つのモーフで持つ。
+ *  - red: ふつうのハヤト（はだ色）
+ *  - blue: 青鬼（青く染める）
+ *  - meteor: 隕石ハヤト（橙に染めて、2 本のつのを生やす）
  */
 import {
   Color3,
   Matrix,
   Mesh,
   MeshBuilder,
+  MorphTarget,
+  MorphTargetManager,
   StandardMaterial,
   TransformNode,
+  VertexData,
   type Scene,
 } from '@babylonjs/core';
 import type { HayatoKind } from '../games/tag/sim';
-import { INK } from './Stage3D';
+import { getHayatoHeadGeometry } from './hayatoHeadGeometry';
+import { outlineMaterial, setBackOnly } from './outline';
 
-interface Palette {
-  skin: string;
-  hair: string;
-  eye: string;
-  pupil: string;
-  cheek: string;
+/** 種類ごとの染め色（頂点の色にかける） */
+const TINT: Record<HayatoKind, string> = {
+  red: '#ffffff',
+  blue: '#5d8dff',
+  meteor: '#ff9a4a',
+};
+
+/** ふちどりの太さ（高さ 1 の頭に対して） */
+const OUTLINE_WIDTH = 0.026;
+
+/** 頭の形（Babylon 用に直したもの）。全員で共有する */
+interface HeadData {
+  positions: Float32Array;
+  morphed: Float32Array;
+  normals: Float32Array;
+  morphedNormals: Float32Array;
+  colors: Float32Array;
+  indices: Uint32Array;
+  /** ふちどり用に、同じ位置の頂点の法線をならしたもの */
+  smoothNormals: Float32Array;
+  smoothMorphedNormals: Float32Array;
 }
 
-const PALETTES: Record<HayatoKind, Palette> = {
-  red: { skin: '#ffd2a8', hair: '#2b2d42', eye: '#ffffff', pupil: '#1d2546', cheek: '#ff8fa3' },
-  blue: { skin: '#4dabf7', hair: '#1c3d8f', eye: '#ffe066', pupil: '#1d2546', cheek: '#74c0fc' },
-  meteor: { skin: '#ff922b', hair: '#7a2e0e', eye: '#fff3bf', pupil: '#7a0000', cheek: '#ffa94d' },
-};
+let head: HeadData | null = null;
+
+function headData(): HeadData {
+  if (head) return head;
+  const g = getHayatoHeadGeometry();
+  // 元は右手系なので、x を裏返して左右を元どおりに見せる（三角形の向きも Babylon の表向きになる）
+  const flip = (src: Float32Array): Float32Array => {
+    const out = new Float32Array(src);
+    for (let i = 0; i < out.length; i += 3) out[i] = -out[i];
+    return out;
+  };
+  const positions = flip(g.positions);
+  const morphed = flip(g.morphed);
+  const n = positions.length / 3;
+  const indices = new Uint32Array(n);
+  for (let i = 0; i < n; i++) indices[i] = i;
+  const normals = new Float32Array(n * 3);
+  const morphedNormals = new Float32Array(n * 3);
+  VertexData.ComputeNormals(positions, indices, normals);
+  VertexData.ComputeNormals(morphed, indices, morphedNormals);
+  head = {
+    positions,
+    morphed,
+    normals,
+    morphedNormals,
+    colors: g.colors,
+    indices,
+    smoothNormals: smoothBySpot(positions, normals),
+    smoothMorphedNormals: smoothBySpot(morphed, morphedNormals),
+  };
+  return head;
+}
+
+/** 同じ位置にある頂点どうしで法線を足してならす（ふちどりを面の継ぎ目で割れさせない） */
+function smoothBySpot(pos: Float32Array, nrm: Float32Array): Float32Array {
+  const sum = new Map<string, [number, number, number]>();
+  const key = (i: number): string => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`;
+  for (let i = 0; i < pos.length; i += 3) {
+    const k = key(i);
+    const s = sum.get(k) ?? [0, 0, 0];
+    s[0] += nrm[i];
+    s[1] += nrm[i + 1];
+    s[2] += nrm[i + 2];
+    sum.set(k, s);
+  }
+  const out = new Float32Array(nrm.length);
+  for (let i = 0; i < pos.length; i += 3) {
+    const s = sum.get(key(i))!;
+    const len = Math.hypot(s[0], s[1], s[2]) || 1;
+    out[i] = s[0] / len;
+    out[i + 1] = s[1] / len;
+    out[i + 2] = s[2] / len;
+  }
+  return out;
+}
+
+/** 頭の模型を作る。smooth ならふちどり用（法線をならし、色なし） */
+function buildHead(scene: Scene, name: string, smooth: boolean): { mesh: Mesh; jaw: MorphTarget } {
+  const d = headData();
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = d.positions;
+  vd.indices = d.indices;
+  vd.normals = smooth ? d.smoothNormals : d.normals;
+  if (!smooth) vd.colors = d.colors;
+  vd.applyToMesh(mesh, false);
+  const mgr = new MorphTargetManager(scene);
+  const jaw = new MorphTarget('jaw', 0, scene);
+  jaw.setPositions(d.morphed);
+  jaw.setNormals(smooth ? d.smoothMorphedNormals : d.morphedNormals);
+  mgr.addTarget(jaw);
+  mesh.morphTargetManager = mgr;
+  mesh.isPickable = false;
+  return { mesh, jaw };
+}
+
+const mats = new WeakMap<Scene, Map<string, StandardMaterial>>();
+function material(scene: Scene, key: string, make: () => StandardMaterial): StandardMaterial {
+  let m = mats.get(scene);
+  if (!m) {
+    m = new Map();
+    mats.set(scene, m);
+  }
+  let mat = m.get(key);
+  if (!mat) {
+    mat = make();
+    m.set(key, mat);
+  }
+  return mat;
+}
 
 export class HayatoFace {
   readonly root: TransformNode;
-  /** 頭の向き・揺れをかけるノード（大きさ 1 の顔） */
+  /** 揺れ・傾きをかけるノード（高さ 1 の頭を size 倍する） */
   private readonly head: TransformNode;
-  private readonly jaw: TransformNode;
-  private readonly pupilMat: StandardMaterial;
+  private readonly jaws: MorphTarget[] = [];
+  private readonly skinMat: StandardMaterial;
   private readonly meshes: Mesh[] = [];
   private t = Math.random() * 10;
   private jawOpen = 0;
 
   constructor(scene: Scene, readonly kind: HayatoKind, size: number) {
-    const pal = PALETTES[kind];
-    const mat = (hex: string, emissive = 0): StandardMaterial => {
-      const m = new StandardMaterial(`hy-${hex}`, scene);
-      m.diffuseColor = Color3.FromHexString(hex);
-      m.specularColor = new Color3(0.1, 0.1, 0.1);
-      if (emissive) m.emissiveColor = Color3.FromHexString(hex).scale(emissive);
-      return m;
-    };
     this.root = new TransformNode(`hayato-${kind}`, scene);
     this.head = new TransformNode('hayato-head', scene);
     this.head.parent = this.root;
     this.head.scaling.setAll(size);
 
-    const skin = mat(pal.skin);
-    const add = (m: Mesh, parent: TransformNode = this.head, outline = false): Mesh => {
-      m.parent = parent;
-      m.isPickable = false;
-      if (outline) {
-        m.renderOutline = true;
-        m.outlineColor = INK;
-        m.outlineWidth = 0.02;
-      }
-      this.meshes.push(m);
+    // 照準中に赤く光らせるので、材質はハヤトごとに持つ
+    this.skinMat = new StandardMaterial(`hayatoSkin-${kind}`, scene);
+    this.skinMat.diffuseColor = Color3.FromHexString(TINT[kind]);
+    this.skinMat.specularColor = new Color3(0.08, 0.08, 0.08);
+    this.skinMat.emissiveColor = new Color3(0.12, 0.1, 0.1);
+
+    const face = buildHead(scene, 'hayatoFace', false);
+    face.mesh.material = this.skinMat;
+    face.mesh.parent = this.head;
+    this.meshes.push(face.mesh);
+    this.jaws.push(face.jaw);
+
+    const shell = buildHead(scene, 'hayatoShell', true);
+    shell.mesh.material = outlineMaterial(scene, OUTLINE_WIDTH);
+    setBackOnly(shell.mesh, false);
+    shell.mesh.parent = this.head;
+    this.meshes.push(shell.mesh);
+    this.jaws.push(shell.jaw);
+
+    if (kind === 'meteor') this.buildHorns(scene);
+  }
+
+  /** 隕石ハヤトの 2 本のつの（根元が太く、外へ反りながら先がとがる。先は焦げ茶で光る） */
+  private buildHorns(scene: Scene): void {
+    const horn = material(scene, 'horn', () => {
+      const m = new StandardMaterial('horn', scene);
+      m.diffuseColor = Color3.FromHexString('#f2e6c8');
+      m.specularColor = new Color3(0.1, 0.1, 0.1);
       return m;
-    };
-
-    // 上の頭（球の上 6 割）
-    const skull = MeshBuilder.CreateSphere('skull', { diameter: 1, segments: 16, slice: 0.6 }, scene);
-    skull.material = skin;
-    skull.scaling.set(0.9, 1, 0.95);
-    add(skull, this.head, true);
-
-    // 下あご（球の下側。後ろの耳のあたりを軸に開く）
-    this.jaw = new TransformNode('jaw', scene);
-    this.jaw.parent = this.head;
-    this.jaw.position.set(0, -0.08, -0.12);
-    const chin = MeshBuilder.CreateSphere('chin', { diameter: 0.92, segments: 16, slice: 0.45 }, scene);
-    chin.material = skin;
-    chin.rotation.x = Math.PI;
-    chin.position.set(0, 0.08, 0.12);
-    chin.scaling.set(0.86, 0.9, 0.92);
-    add(chin, this.jaw, true);
-    // 口の中（開くと見える）
-    const mouth = MeshBuilder.CreateDisc('mouth', { radius: 0.34, tessellation: 12 }, scene);
-    mouth.material = mat('#7a1020', 0.3);
-    mouth.rotation.x = Math.PI / 2;
-    mouth.position.set(0, -0.07, 0.04);
-    mouth.scaling.set(1, 1.15, 1);
-    add(mouth);
-    const tongue = MeshBuilder.CreateSphere('tongue', { diameter: 0.3, segments: 6 }, scene);
-    tongue.material = mat('#ff6b81');
-    tongue.scaling.set(1.2, 0.35, 1);
-    tongue.position.set(0, 0.04, 0.22);
-    add(tongue, this.jaw);
-    // 歯
-    const toothMat = mat('#ffffff', 0.2);
-    for (let i = -1; i <= 1; i += 2) {
-      const tooth = MeshBuilder.CreateCylinder('tooth', { diameterTop: 0, diameterBottom: 0.1, height: 0.12, tessellation: 4 }, scene);
-      tooth.material = toothMat;
-      tooth.rotation.x = Math.PI;
-      tooth.position.set(i * 0.13, -0.07, 0.38);
-      add(tooth);
-    }
-
-    // 髪（とがった房をいくつも）
-    const hair = mat(pal.hair);
-    const tufts = kind === 'blue' ? 5 : 7;
-    for (let i = 0; i < tufts; i++) {
-      const a = -0.9 + (i / (tufts - 1)) * 1.8;
-      const spike = MeshBuilder.CreateCylinder('hair', { diameterTop: 0, diameterBottom: 0.3, height: 0.42, tessellation: 5 }, scene);
-      spike.material = hair;
-      spike.position.set(Math.sin(a) * 0.32, 0.42 + Math.cos(a) * 0.06, -0.05 - Math.abs(a) * 0.05);
-      spike.rotation.set(-0.35, 0, -a * 0.7);
-      add(spike, this.head, true);
-    }
-    const cap = MeshBuilder.CreateSphere('cap', { diameter: 0.96, segments: 8, slice: 0.32 }, scene);
-    cap.material = hair;
-    cap.scaling.set(0.92, 1, 0.97);
-    cap.position.y = 0.035;
-    cap.rotation.x = -0.25;
-    add(cap);
-
-    // 目（白目・瞳）と、怒った眉
-    const eyeMat = mat(pal.eye, kind === 'red' ? 0 : 0.4);
-    this.pupilMat = mat(pal.pupil);
-    for (const s of [-1, 1]) {
-      const eye = MeshBuilder.CreateSphere('eye', { diameter: 0.22, segments: 8 }, scene);
-      eye.material = eyeMat;
-      eye.scaling.set(1, 1.15, 0.5);
-      eye.position.set(s * 0.17, 0.12, 0.4);
-      add(eye);
-      const pupil = MeshBuilder.CreateSphere('pupil', { diameter: 0.1, segments: 6 }, scene);
-      pupil.material = this.pupilMat;
-      pupil.scaling.set(1, 1.2, 0.5);
-      pupil.position.set(s * 0.16, 0.11, 0.46);
-      add(pupil);
-      const brow = MeshBuilder.CreateBox('brow', { width: 0.24, height: 0.06, depth: 0.06 }, scene);
-      brow.material = hair;
-      brow.position.set(s * 0.17, 0.27, 0.42);
-      brow.rotation.z = s * -0.38;
-      add(brow);
-      const cheek = MeshBuilder.CreateDisc('cheek', { radius: 0.06, tessellation: 10 }, scene);
-      cheek.material = mat(pal.cheek, 0.2);
-      cheek.position.set(s * 0.28, -0.02, 0.38);
-      cheek.rotation.y = Math.PI + s * 0.5;
-      add(cheek);
-      // 耳
-      const ear = MeshBuilder.CreateSphere('ear', { diameter: 0.18, segments: 6 }, scene);
-      ear.material = skin;
-      ear.scaling.set(0.5, 1, 0.8);
-      ear.position.set(s * 0.45, 0.02, -0.02);
-      add(ear, this.head, true);
-    }
-    const nose = MeshBuilder.CreateCylinder('nose', { diameterTop: 0.02, diameterBottom: 0.12, height: 0.14, tessellation: 4 }, scene);
-    nose.material = skin;
-    nose.rotation.x = Math.PI / 2 + 0.3;
-    nose.position.set(0, 0.0, 0.47);
-    add(nose);
-
-    // 隕石ハヤトの 2 本のつの
-    if (kind === 'meteor') {
-      const horn = mat('#fff4e6');
-      const tip = mat('#ff6b6b', 0.4);
-      for (const s of [-1, 1]) {
-        const h = MeshBuilder.CreateCylinder('horn', { diameterTop: 0.02, diameterBottom: 0.16, height: 0.45, tessellation: 6 }, scene);
-        h.material = horn;
-        h.position.set(s * 0.3, 0.55, 0);
-        h.rotation.z = -s * 0.5;
-        add(h, this.head, true);
-        const t2 = MeshBuilder.CreateSphere('hornTip', { diameter: 0.06, segments: 4 }, scene);
-        t2.material = tip;
-        t2.position.set(s * 0.4, 0.75, 0);
-        add(t2);
-      }
+    });
+    const tip = material(scene, 'hornTip', () => {
+      const m = new StandardMaterial('hornTip', scene);
+      m.diffuseColor = Color3.FromHexString('#5a3426');
+      m.emissiveColor = new Color3(0.5, 0.12, 0.05);
+      return m;
+    });
+    // [横の位置, 高さ, 太さ, 長さ] を根元から先へ（顔の高さに対する割合）
+    const segs: [number, number, number, number][] = [
+      [0.25, 0.43, 0.16, 0.16],
+      [0.32, 0.57, 0.12, 0.15],
+      [0.39, 0.7, 0.09, 0.13],
+      [0.44, 0.81, 0.06, 0.1],
+    ];
+    for (const side of [-1, 1]) {
+      segs.forEach(([x, y, w, h], k) => {
+        const last = k === segs.length - 1;
+        const m = MeshBuilder.CreateBox(last ? 'hornTip' : 'horn', { size: 1 }, scene);
+        m.material = last ? tip : horn;
+        m.parent = this.head;
+        m.position.set(side * x, y, 0);
+        m.scaling.set(w, h, w);
+        m.rotation.z = -side * (0.25 + k * 0.12);
+        m.isPickable = false;
+        this.meshes.push(m);
+      });
     }
   }
 
@@ -184,20 +214,20 @@ export class HayatoFace {
   }
 
   /**
-   * mouth: 口の開き 0〜1、aiming: 照準中（目が赤く光る）、stunned: くらくら
+   * mouth: 口の開き 0〜1、aiming: 照準中（顔が赤く光る）、stunned: くらくら、appear: 出てくる途中（0→1）
    */
   update(dt: number, mouth: number, aiming: boolean, stunned: boolean, appear: number): void {
     this.t += dt;
-    this.jawOpen += (mouth - this.jawOpen) * Math.min(1, dt * 14);
-    this.jaw.rotation.x = this.jawOpen * 0.6;
+    this.jawOpen += (mouth - this.jawOpen) * Math.min(1, dt * 12);
+    for (const j of this.jaws) j.influence = this.jawOpen;
     // ふわふわ浮く・くらくら回る
     const bob = Math.sin(this.t * 2.2) * 0.12;
     this.head.position.y = bob * this.head.scaling.y * 0.5;
     this.head.rotation.z = stunned ? Math.sin(this.t * 9) * 0.35 : Math.sin(this.t * 1.3) * 0.06;
     this.head.rotation.x = aiming ? -0.08 : 0;
-    // 照準中は瞳が赤く光る
-    if (aiming) this.pupilMat.emissiveColor.set(1, 0.1, 0.15);
-    else this.pupilMat.emissiveColor.set(0, 0, 0);
+    // 照準中は顔が赤く脈打つ
+    const glow = aiming ? 0.25 + 0.2 * Math.sin(this.t * 30) : 0;
+    this.skinMat.emissiveColor.set(0.12 + glow, 0.1, 0.1);
     // 出てくるときにぽんっと大きくなる
     const s = appear < 1 ? easeOutBack(Math.max(0, appear)) : 1;
     this.root.scaling.setAll(s);
@@ -209,7 +239,9 @@ export class HayatoFace {
   }
 
   dispose(): void {
-    this.root.dispose(false, true);
+    for (const m of this.meshes) m.morphTargetManager?.dispose();
+    this.skinMat.dispose();
+    this.root.dispose(false, false);
   }
 }
 

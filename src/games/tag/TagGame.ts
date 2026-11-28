@@ -13,8 +13,22 @@ import { CpuBrain } from './cpu';
 import { TagHud } from './hud';
 import { TagPhysics } from './physics';
 import { NO_INPUT, TagSim, clamp, type PlayerSetup, type TagEvent } from './sim';
+import type { RoomClient } from '../../net/RoomClient';
+import type { RosterEntry } from '../../net/protocol';
+import { TagNet } from './net';
+import { generateStationLayout } from './station/stationLayout';
 import { generateTown } from './town';
 import { TagView } from './view';
+
+/** 鬼ごっこの舞台 */
+export type TagStageId = 'town' | 'station';
+
+/** オンラインの試合（部屋で「はじめる」が押されたときの中身） */
+export interface TagOnline {
+  client: RoomClient;
+  /** 遊ぶ人（席の順） */
+  players: RosterEntry[];
+}
 
 export interface TagOptions {
   cpuCount: number;
@@ -22,6 +36,10 @@ export interface TagOptions {
   attract: boolean;
   seed?: number;
   playerName?: string;
+  /** 舞台（無ければおもちゃタウン） */
+  stage?: TagStageId;
+  /** オンラインで遊ぶとき */
+  online?: TagOnline;
 }
 
 export interface TagResultRow {
@@ -40,6 +58,10 @@ export interface TagResult {
   /** 自分の行 */
   me: TagResultRow;
   solo: boolean;
+  /** オンラインの試合だったか */
+  online: boolean;
+  /** ホストがいなくなって途中で終わった */
+  aborted?: boolean;
 }
 
 export interface TagServices {
@@ -80,6 +102,8 @@ export class TagGame {
   private actionQ = false;
   onFinish: ((r: TagResult) => void) | null = null;
   private attractT = 0;
+  private readonly net: TagNet | null = null;
+  private aborted = false;
 
   private constructor(
     private readonly svc: TagServices,
@@ -89,19 +113,37 @@ export class TagGame {
   ) {
     this.stage = stage;
     const seed = opts.seed ?? Math.floor(Math.random() * 1e9);
-    const town = generateTown(seed);
+    const town = opts.stage === 'station' ? generateStationLayout() : generateTown(seed);
     const physics = new TagPhysics(town);
     const setups: PlayerSetup[] = [];
-    if (!opts.attract) setups.push({ name: opts.playerName ?? 'あなた', color: C.PLAYER_COLORS[0].hex, cpu: false });
+    const online = opts.online;
+    const slotToId = new Map<number, number>();
+    if (online) {
+      // 席の順に人、そのあとに CPU（全員の画面で同じ並びになる）
+      online.players.forEach((e, i) => {
+        slotToId.set(e.slot, i);
+        setups.push({ name: e.name, color: C.PLAYER_COLORS[i % C.PLAYER_COLORS.length].hex, cpu: false });
+      });
+    } else if (!opts.attract) setups.push({ name: opts.playerName ?? 'あなた', color: C.PLAYER_COLORS[0].hex, cpu: false });
     const n = opts.attract ? 6 : opts.cpuCount;
+    const first = setups.length;
     for (let i = 0; i < n; i++) {
-      const col = C.PLAYER_COLORS[(opts.attract ? i : i + 1) % C.PLAYER_COLORS.length];
+      const col = C.PLAYER_COLORS[(opts.attract ? i : i + first) % C.PLAYER_COLORS.length];
       setups.push({ name: opts.attract ? col.name : CPU_NAMES[i], color: col.hex, cpu: true });
     }
-    this.sim = new TagSim(physics, setups, seed);
-    this.selfId = opts.attract ? -1 : 0;
+    const hostSlot = online ? online.players[0].slot : -1;
+    const role = !online ? 'solo' : online.client.slot === hostSlot ? 'host' : 'guest';
+    this.sim = new TagSim(physics, setups, seed, role);
+    this.selfId = opts.attract ? -1 : online ? (slotToId.get(online.client.slot) ?? 0) : 0;
     for (const p of this.sim.players) {
-      if (p.setup.cpu) this.brains.set(p.id, new CpuBrain(this.sim, p, 0.14 + Math.random() * 0.12, 0.3 + Math.random() * 0.5));
+      // ほかの画面で動かしている人は、届いた位置で動かす（ゲストには CPU もそう）
+      if (online && p.id !== this.selfId && (!p.setup.cpu || role === 'guest')) p.remote = true;
+      if (p.setup.cpu && role !== 'guest') this.brains.set(p.id, new CpuBrain(this.sim, p, 0.14 + Math.random() * 0.12, 0.3 + Math.random() * 0.5));
+    }
+    if (online) {
+      this.net = new TagNet(this.sim, online.client, this.selfId, slotToId, hostSlot);
+      this.net.onHostLeft = () => this.abort('ホストがいなくなったので、試合はおしまい');
+      online.client.onClose = (reason) => this.abort(reason);
     }
     this.view = new TagView(stage, this.sim, lib);
     this.view.onMissileLand = (x, y, z) => this.sound('thud', x, y, z, 0.5);
@@ -112,7 +154,7 @@ export class TagGame {
       this.hud.setTouch(svc.input.touchMode);
       svc.input.onTouchModeChange = (t) => this.hud.setTouch(t);
       svc.input.setEnabled(true);
-      const me = this.sim.players[0];
+      const me = this.sim.players[this.selfId];
       this.camYaw = me.yaw;
       svc.music.setMood('happy');
     }
@@ -132,8 +174,13 @@ export class TagGame {
     return this.opts.attract;
   }
 
+  get isOnline(): boolean {
+    return this.net !== null;
+  }
+
   setPaused(p: boolean): void {
-    this.paused = p;
+    // オンラインでは試合を止められない（操作だけ止める）
+    this.paused = p && !this.net;
     this.svc.input.setEnabled(!p && !this.opts.attract && this.phase !== 'done');
   }
 
@@ -145,7 +192,7 @@ export class TagGame {
     const dt = Math.min(0.1, dtRaw);
     const input = this.svc.input;
     if (!this.paused) {
-      if (!this.opts.attract) this.readInput(dt);
+      if (!this.opts.attract && this.phase !== 'done') this.readInput(dt);
       this.phaseT += dt;
       if (this.phase === 'intro') this.updateIntro();
       if (this.phase === 'play' || this.phase === 'ending') {
@@ -159,8 +206,10 @@ export class TagGame {
           steps++;
         }
         if (steps >= 12) this.acc = 0;
+        if (this.net) this.handleEvents(this.net.drainEvents());
         this.checkEnd();
       }
+      this.net?.update(dt, this.phase === 'play' || this.phase === 'ending');
       this.view.update(this.phase === 'ending' ? dt * 0.4 : dt);
       if (this.opts.attract) this.updateAttractCamera(dt);
       else this.updateCamera(dt);
@@ -206,14 +255,15 @@ export class TagGame {
   private stepSim(): void {
     const sim = this.sim;
     for (const p of sim.players) {
-      if (p.setup.cpu) {
-        const b = this.brains.get(p.id)!;
+      const b = this.brains.get(p.id);
+      if (b) {
         p.input = b.update(C.SIM_DT);
       } else if (p.id === this.selfId) {
         p.input = this.humanInput();
       }
     }
     sim.step(C.SIM_DT);
+    this.net?.collect(sim.events);
     this.handleEvents(sim.events);
     sim.events.length = 0;
   }
@@ -290,7 +340,8 @@ export class TagGame {
           if (e.p === me) {
             this.hud.hurt();
             this.shake = Math.max(this.shake, 0.6);
-            navigator.vibrate?.(120);
+            // 画面にさわる前に震わせるとブラウザが怒るので、さわった後だけ
+            if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(120);
             if (e.hp > 0) this.hud.alert(e.hp === 1 ? 'あと 1 回でアウト！' : `のこり HP ${e.hp}`, 'danger', 1.4);
           }
           break;
@@ -299,7 +350,7 @@ export class TagGame {
           const p = sim.players[e.p];
           fx.burst('smoke', p.pos.x, p.pos.y + 0.6, p.pos.z, 0.8);
           this.sound('out', p.pos.x, p.pos.y, p.pos.z, e.p === me ? 1 : 0.7);
-          const how = e.src === 'blue' ? '青鬼に食べられた' : e.src === 'meteor' ? '隕石にやられた' : e.src === 'zone' ? 'ミサイルにやられた' : 'レーザーにやられた';
+          const how = e.src === 'left' ? 'いなくなった' : e.src === 'blue' ? '青鬼に食べられた' : e.src === 'meteor' ? '隕石にやられた' : e.src === 'zone' ? 'ミサイルにやられた' : 'レーザーにやられた';
           if (!this.opts.attract) this.hud.feed(`<b style="color:${p.setup.color}">${p.setup.name}</b> が${how}`);
           if (e.p === me) {
             this.hud.announce('アウト！', `${formatTime(sim.time)} 逃げ切った`, '#ff6b6b', 2.6);
@@ -457,11 +508,25 @@ export class TagGame {
       }
       this.svc.music.setMood('none');
     }
-    if (this.phase === 'ending' && this.phaseT > 3) {
-      this.phase = 'done';
-      this.svc.input.setEnabled(false);
-      this.onFinish?.(this.result());
-    }
+    if (this.phase === 'ending' && this.phaseT > 3) this.finish();
+  }
+
+  private finish(): void {
+    if (this.phase === 'done') return;
+    this.phase = 'done';
+    this.svc.input.setEnabled(false);
+    if (this.net?.isHost && !this.aborted) this.opts.online?.client.send({ t: 'end' });
+    this.onFinish?.(this.result());
+  }
+
+  /** オンラインの試合が途中で終わった */
+  private abort(reason: string): void {
+    if (this.aborted || (this.phase !== 'intro' && this.phase !== 'play')) return;
+    this.aborted = true;
+    this.hud.announce('試合おしまい', reason, '#ff8fa3', 3);
+    this.svc.music.setMood('none');
+    this.phase = 'ending';
+    this.phaseT = 0;
   }
 
   /** デモを作り直す時か */
@@ -485,7 +550,7 @@ export class TagGame {
     rows.sort((a, b) => b.time - a.time);
     // 同じ時間（まだ生き残っている人どうし）は同じ順位
     rows.forEach((r, i) => (r.place = i > 0 && Math.abs(rows[i - 1].time - r.time) < 1e-6 ? rows[i - 1].place : i + 1));
-    return { rows, me: rows.find((r) => r.id === this.selfId)!, solo: sim.players.length === 1 };
+    return { rows, me: rows.find((r) => r.id === this.selfId)!, solo: sim.players.length === 1, online: this.net !== null, aborted: this.aborted };
   }
 
   /** 結果の画面に切り替えるとき、試合の表示を消す */
@@ -505,6 +570,7 @@ export class TagGame {
   }
 
   toggleFastForward(): boolean {
+    if (this.net) return false;
     this.timeScale = this.timeScale > 1 ? 1 : 4;
     return this.timeScale > 1;
   }
@@ -663,6 +729,10 @@ export class TagGame {
       this.svc.music.setHeartbeat(0);
       this.hud.show(false);
     }
+    // ホストが試合の途中でやめたら、部屋をロビーにもどす（ゲストの試合も終わる）
+    if (this.net?.isHost && this.phase !== 'done') this.opts.online?.client.send({ t: 'end' });
+    this.net?.dispose();
+    if (this.opts.online) this.opts.online.client.onClose = null;
     this.view.dispose();
     this.stage.dispose();
     this.sim.physics.dispose();

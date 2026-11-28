@@ -20,6 +20,7 @@ import {
 } from '@babylonjs/core';
 import { Fx } from '../../engine/Fx';
 import { HayatoFace, makeAimLine } from '../../engine/Hayato';
+import { buildVoxelStage } from '../../engine/VoxelMesh';
 import { KabukunActor, type KabukunLibrary } from '../../engine/Kabukun';
 import { coloredBox, flat, paint, type Stage3D, INK } from '../../engine/Stage3D';
 import { heart as heartTex, marker as markerTex, scorch as scorchTex, softDot, zoneWall } from '../../engine/textures';
@@ -70,7 +71,7 @@ export class TagView {
   private readonly meteorTemplate: Mesh;
   private readonly heartMat: StandardMaterial;
   private readonly blobMat: StandardMaterial;
-  private readonly water: Mesh;
+  private readonly water: Mesh | null;
   private t = 0;
   private readonly tmpQ = new Quaternion();
 
@@ -82,9 +83,15 @@ export class TagView {
     const scene = stage.scene;
     this.root = new TransformNode('tag', scene);
     this.fx = new Fx(scene);
-    this.buildIsland(sim.town);
-    this.buildTown(sim.town);
-    this.water = this.buildFountain(sim.town);
+    if (sim.town.voxels) {
+      // 岐阜駅: ブロックから作る
+      this.buildStation(sim.town);
+      this.water = null;
+    } else {
+      this.buildIsland(sim.town);
+      this.buildTown(sim.town);
+      this.water = this.buildFountain(sim.town);
+    }
 
     for (const p of sim.players) {
       const a = lib.create(p.setup.color);
@@ -149,6 +156,24 @@ export class TagView {
   // ------------------------------------------------------------------
   // 町を作る
   // ------------------------------------------------------------------
+
+  /** 岐阜駅の舞台（ブロックの面）と、まわりの地面 */
+  private buildStation(town: TownLayout): void {
+    const scene = this.stage.scene;
+    for (const m of buildVoxelStage(scene, town.voxels!)) {
+      m.parent = this.root;
+      m.receiveShadows = true;
+      this.stage.castShadow(m, false);
+    }
+    // 切り出した外にも地面を広げて、町の続きに見せる
+    const s = town.size;
+    const far = MeshBuilder.CreateGround('stationFar', { width: s * 5, height: s * 5 }, scene);
+    far.position.set(s / 2, -0.04, s / 2);
+    far.material = this.stage.mat('#b9b6ae');
+    far.receiveShadows = true;
+    far.isPickable = false;
+    far.parent = this.root;
+  }
 
   /** 浮島の土台（芝のふち・土・逆さの岩山）と、地面の絵 */
   private buildIsland(town: TownLayout): void {
@@ -558,6 +583,8 @@ export class TagView {
         punch: p.punchAnim,
         scared,
         sprint: p.sprinting,
+        hp: p.hp,
+        won: sim.finished && p.alive,
       });
       a.setShadow(hf.heightAt(p.pos.x, p.pos.z, 0.2), p.alive || p.flinging);
     });
@@ -629,7 +656,7 @@ export class TagView {
 
     this.updateZone(dt);
     this.updateScorches(dt);
-    this.water.rotation.z = this.t * 0.3;
+    if (this.water) this.water.rotation.z = this.t * 0.3;
   }
 
   private syncHayatos(dt: number): void {

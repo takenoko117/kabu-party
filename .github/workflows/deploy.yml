@@ -26,6 +26,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          # オンラインの中継サーバー（リポジトリの Variables に TAG_SERVER を入れる）
+          VITE_TAG_SERVER: ${{ vars.TAG_SERVER }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist

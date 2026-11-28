@@ -10,12 +10,16 @@ import { KabukunLibrary } from '../engine/Kabukun';
 import { createEngine } from '../engine/Stage3D';
 import { BEST_KEY, CPU_MAX, PLAYER_COLORS } from '../games/tag/config';
 import { initRapier } from '../games/tag/physics';
-import { TagGame, formatTime, type TagResult } from '../games/tag/TagGame';
+import { TagGame, formatTime, type TagResult, type TagStageId } from '../games/tag/TagGame';
 import { Input } from '../input/Input';
+import { ROOM_CAPACITY, normalizeName, type ServerMessage } from '../net/protocol';
+import { RoomClient, onlineAvailable } from '../net/RoomClient';
 import { ICONS, type IconName } from './icons';
 import { loadSettings, saveSettings, type Settings } from './settings';
 
-type ScreenId = 'loading' | 'title' | 'tagSetup' | 'pause' | 'settings' | 'result' | 'none';
+type ScreenId = 'loading' | 'title' | 'tagSetup' | 'online' | 'pause' | 'settings' | 'result' | 'none';
+const SCREENS = ['loading', 'title', 'tagSetup', 'online', 'pause', 'settings', 'result'] as const;
+const STAGE_NAMES: Record<TagStageId, string> = { town: 'おもちゃタウン', station: 'JR岐阜駅' };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -48,13 +52,22 @@ export class App {
   private game: TagGame | null = null;
   private screen: ScreenId = 'loading';
   private cpuCount = 3;
+  private stageId: TagStageId = 'town';
   private building = false;
+  /** オンラインの部屋（入っているとき） */
+  private room: RoomClient | null = null;
+  private roomUnlisten: (() => void) | null = null;
+  private joining = false;
+  /** ホストが送ったばかりで、まだ返事が来ていない部屋の設定 */
+  private pendingOpts: { stage: TagStageId; cpu: number } | null = null;
+  private pendingAt = 0;
   private readonly modelUrl = `${import.meta.env.BASE_URL}models/kabukun.glb`;
 
   constructor() {
     this.engine = createEngine(this.canvas);
     this.input = new Input(this.canvas);
     this.cpuCount = this.settings.cpuCount;
+    this.stageId = this.settings.stage === 'station' ? 'station' : 'town';
     this.fillIcons(document.body);
     this.bindUi();
   }
@@ -114,12 +127,13 @@ export class App {
 
   private async startTag(): Promise<void> {
     this.show('loading');
-    $('loadingText').textContent = 'まちを つくっています…';
-    await this.swapGame(() => TagGame.create(this.services(), { cpuCount: this.cpuCount, attract: false }));
+    $('loadingText').textContent = this.stageId === 'station' ? '岐阜駅を つくっています…' : 'まちを つくっています…';
+    await this.swapGame(() => TagGame.create(this.services(), { cpuCount: this.cpuCount, attract: false, stage: this.stageId }));
     this.show('none');
     document.body.classList.add('playing');
     const g = this.game!;
     g.onFinish = (r) => this.showResult(r);
+    this.setOnlineButtons(false);
   }
 
   // ------------------------------------------------------------------
@@ -127,7 +141,7 @@ export class App {
   // ------------------------------------------------------------------
 
   private show(id: ScreenId): void {
-    for (const s of ['loading', 'title', 'tagSetup', 'pause', 'settings', 'result'] as const) {
+    for (const s of SCREENS) {
       const el = $(s);
       const on = s === id;
       if (on && el.hidden) {
@@ -139,7 +153,7 @@ export class App {
     }
     this.screen = id;
     document.body.classList.toggle('menu', id !== 'none' && id !== 'loading');
-    if (id === 'title' || id === 'tagSetup' || id === 'settings') {
+    if (id === 'title' || id === 'tagSetup' || id === 'settings' || id === 'online') {
       document.body.classList.remove('playing');
       this.music.setMood('title');
     }
@@ -176,11 +190,36 @@ export class App {
     click('cpuMinus', () => this.setCpu(this.cpuCount - 1));
     click('cpuPlus', () => this.setCpu(this.cpuCount + 1));
     click('btnTagStart', () => void this.startTag());
+    click('btnOnline', () => this.openOnline());
+    click('onlineBack', () => this.leaveRoom());
+    click('btnJoin', () => void this.joinRoom());
+    click('btnLobbyStart', () => this.room?.send({ t: 'start' }));
+    click('lobbyCpuMinus', () => this.setRoomOptions({ cpu: this.lobbyOptions().cpu - 1 }));
+    click('lobbyCpuPlus', () => this.setRoomOptions({ cpu: this.lobbyOptions().cpu + 1 }));
+    $('onlineRoom').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') void this.joinRoom();
+    });
+    for (const seg of document.querySelectorAll<HTMLElement>('[data-stage-pick]')) {
+      for (const b of seg.querySelectorAll<HTMLButtonElement>('[data-stage]')) {
+        b.addEventListener('click', () => {
+          this.sfx?.play('click');
+          const st = b.dataset.stage as TagStageId;
+          if (seg.dataset.online !== undefined) this.setRoomOptions({ stage: st });
+          else this.setStage(st);
+        });
+      }
+    }
     click('btnResume', () => this.togglePause());
     click('btnRestart', () => void this.startTag());
-    click('btnQuit', () => void this.toTitle());
-    click('btnAgain', () => void this.startTag());
-    click('btnToTitle', () => void this.toTitle());
+    click('btnQuit', () => {
+      this.leaveRoom(false);
+      void this.toTitle();
+    });
+    click('btnAgain', () => void (this.room ? this.backToLobby() : this.startTag()));
+    click('btnToTitle', () => {
+      this.leaveRoom(false);
+      void this.toTitle();
+    });
     click('btnPause', () => this.togglePause());
     click('specPrev', () => this.game?.cycleSpectate(-1));
     click('specNext', () => this.game?.cycleSpectate(1));
@@ -200,7 +239,175 @@ export class App {
 
   private openTagSetup(): void {
     this.setCpu(this.cpuCount);
+    this.setStage(this.stageId);
+    $('btnOnline').hidden = !onlineAvailable();
     this.show('tagSetup');
+  }
+
+  private setStage(st: TagStageId): void {
+    this.stageId = st;
+    this.markStage(document.querySelector<HTMLElement>('#tagSetup [data-stage-pick]')!, st, true);
+    this.settings.stage = st;
+    saveSettings(this.settings);
+    this.setCpu(this.cpuCount);
+  }
+
+  private markStage(seg: HTMLElement, st: TagStageId, enabled: boolean): void {
+    for (const b of seg.querySelectorAll<HTMLButtonElement>('[data-stage]')) {
+      b.classList.toggle('on', b.dataset.stage === st);
+      b.disabled = !enabled;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // オンライン
+  // ------------------------------------------------------------------
+
+  private openOnline(): void {
+    ($('onlineName') as HTMLInputElement).value = this.settings.playerName;
+    ($('onlineRoom') as HTMLInputElement).value = this.settings.roomName;
+    $('onlineError').textContent = '';
+    $('onlineJoin').hidden = !!this.room;
+    $('onlineLobby').hidden = !this.room;
+    this.show('online');
+    if (!this.room) ($('onlineName') as HTMLInputElement).focus();
+  }
+
+  private async joinRoom(): Promise<void> {
+    if (this.joining || this.room) return;
+    const name = normalizeName(($('onlineName') as HTMLInputElement).value) || 'かぶくん';
+    const roomRaw = ($('onlineRoom') as HTMLInputElement).value;
+    this.settings.playerName = name === 'かぶくん' ? this.settings.playerName : name;
+    this.settings.roomName = roomRaw.trim();
+    saveSettings(this.settings);
+    this.joining = true;
+    $('onlineError').textContent = 'つないでいます…';
+    ($('btnJoin') as HTMLButtonElement).disabled = true;
+    try {
+      const c = await RoomClient.connect(roomRaw, name);
+      this.room = c;
+      this.roomUnlisten = c.listen((m) => this.onRoomMessage(m));
+      c.onClose = (reason) => this.onRoomClosed(reason);
+      $('onlineError').textContent = '';
+      $('lobbyRoom').textContent = c.room;
+      $('onlineJoin').hidden = true;
+      $('onlineLobby').hidden = false;
+      this.renderLobby();
+    } catch (e) {
+      $('onlineError').textContent = e instanceof Error ? e.message : 'つなげませんでした';
+    } finally {
+      this.joining = false;
+      ($('btnJoin') as HTMLButtonElement).disabled = false;
+    }
+  }
+
+  /** 部屋を出る（toSetup なら鬼ごっこの準備へもどる） */
+  private leaveRoom(toSetup = true): void {
+    this.roomUnlisten?.();
+    this.roomUnlisten = null;
+    this.room?.close();
+    this.room = null;
+    if (toSetup) this.openTagSetup();
+  }
+
+  private onRoomClosed(reason: string): void {
+    // 試合中は TagGame が知らせるので、ここでは部屋を片付けるだけ
+    const inGame = this.game && !this.game.isAttract && this.screen !== 'result';
+    this.roomUnlisten?.();
+    this.roomUnlisten = null;
+    this.room = null;
+    if (inGame) return;
+    if (this.screen === 'online' || this.screen === 'result') {
+      this.openOnline();
+      $('onlineError').textContent = reason;
+    }
+  }
+
+  private onRoomMessage(m: ServerMessage): void {
+    if (m.t === 'roster') {
+      const p = this.pendingOpts;
+      // 送った設定が反映されたら（または返事が遅すぎたら）忘れる
+      if (p && ((m.o.stage === p.stage && m.o.cpu === p.cpu) || performance.now() - this.pendingAt > 1500)) this.pendingOpts = null;
+      if (this.screen === 'online') this.renderLobby();
+    } else if (m.t === 'start') {
+      void this.startOnline(m.seed, m.players, m.o.stage, m.o.cpu);
+    } else if (m.t === 'error' && m.code === 'not_host') {
+      $('lobbyNote').textContent = 'ホストだけが決められます';
+    }
+  }
+
+  /** 部屋の設定（送ったばかりの設定があればそちら） */
+  private lobbyOptions(): { stage: TagStageId; cpu: number } {
+    if (this.pendingOpts && performance.now() - this.pendingAt < 1500) return this.pendingOpts;
+    return this.room?.options ?? { stage: 'town', cpu: 0 };
+  }
+
+  private setRoomOptions(patch: Partial<{ stage: TagStageId; cpu: number }>): void {
+    const c = this.room;
+    if (!c?.isHost) return;
+    const o = { ...this.lobbyOptions(), ...patch };
+    o.cpu = Math.max(0, Math.min(ROOM_CAPACITY - c.roster.length, o.cpu));
+    this.pendingOpts = o;
+    this.pendingAt = performance.now();
+    c.send({ t: 'opts', o });
+  }
+
+  private renderLobby(): void {
+    const c = this.room;
+    if (!c) return;
+    const host = c.isHost;
+    const rows = c.roster.map(
+      (e, i) => `<li class="${e.slot === c.slot ? 'me' : ''}"><span class="kabu" style="background:${PLAYER_COLORS[i % PLAYER_COLORS.length].hex}"></span><span class="who">${escapeHtml(e.name)}${e.slot === c.slot ? '（あなた）' : ''}</span>${e.slot === c.host ? '<em>ホスト</em>' : ''}</li>`,
+    );
+    for (let i = 0; i < c.options.cpu; i++) {
+      const col = PLAYER_COLORS[(c.roster.length + i) % PLAYER_COLORS.length];
+      rows.push(`<li class="cpu"><span class="kabu" style="background:${col.hex}"></span><span class="who">CPU</span></li>`);
+    }
+    $('lobbyRoster').innerHTML = rows.join('');
+    this.markStage(document.querySelector<HTMLElement>('#onlineLobby [data-stage-pick]')!, c.options.stage, host);
+    $('lobbyCpu').textContent = `${c.options.cpu}`;
+    ($('lobbyCpuMinus') as HTMLButtonElement).disabled = !host;
+    ($('lobbyCpuPlus') as HTMLButtonElement).disabled = !host;
+    $('btnLobbyStart').hidden = !host;
+    const total = c.roster.length + c.options.cpu;
+    $('lobbyNote').textContent = c.phase === 'playing'
+      ? 'みんなが遊んでいます。終わるまで待ってね'
+      : host
+        ? total < 2 ? '友だちが来るのを待つか、CPU を入れてはじめよう' : `${STAGE_NAMES[c.options.stage]}で ${total} 人の鬼ごっこ！`
+        : 'ホストがはじめるのを待っています…';
+  }
+
+  private async startOnline(seed: number, players: { slot: number; name: string }[], stage: TagStageId, cpu: number): Promise<void> {
+    const c = this.room;
+    if (!c) return;
+    this.show('loading');
+    $('loadingText').textContent = stage === 'station' ? '岐阜駅を つくっています…' : 'まちを つくっています…';
+    await this.swapGame(() => TagGame.create(this.services(), { cpuCount: cpu, attract: false, seed, stage, online: { client: c, players } }));
+    this.show('none');
+    document.body.classList.add('playing');
+    this.game!.onFinish = (r) => this.showResult(r);
+    this.setOnlineButtons(true);
+  }
+
+  /** オンラインの試合ではできないボタンを隠す */
+  private setOnlineButtons(online: boolean): void {
+    $('btnRestart').hidden = online;
+    $('specFast').hidden = online;
+    $('btnQuit').textContent = online ? '部屋を出てタイトルへ' : 'タイトルへ';
+  }
+
+  private async backToLobby(): Promise<void> {
+    this.show('loading');
+    await this.startAttract();
+    if (!this.room) {
+      this.openOnline();
+      $('onlineError').textContent = '部屋との通信が切れました';
+      return;
+    }
+    // 自分がいない間にホストが変わっていたら、その知らせを引き継ぐ
+    this.room.onClose = (reason) => this.onRoomClosed(reason);
+    this.openOnline();
+    this.renderLobby();
   }
 
   private setCpu(n: number): void {
@@ -208,7 +415,7 @@ export class App {
     $('cpuCount').textContent = `${this.cpuCount}`;
     const dots = $('cpuDots');
     dots.innerHTML = PLAYER_COLORS.map((c, i) => `<i class="${i <= this.cpuCount ? '' : 'off'}" style="background:${c.hex}" title="${i === 0 ? 'あなた' : c.name}"></i>`).join('');
-    const best = this.loadBest()[this.cpuCount];
+    const best = this.loadBest()[this.bestKey(this.cpuCount)];
     $('tagBest').textContent = this.cpuCount === 0
       ? best ? `ひとりのベスト記録: ${formatTime(best)}` : 'ひとりで、どれだけ逃げ切れるか挑戦！'
       : best ? `この人数のベスト記録: ${formatTime(best)}` : `CPU ${this.cpuCount} 人と、最後のひとりを目指せ！`;
@@ -219,9 +426,10 @@ export class App {
   private togglePause(): void {
     if (!this.game || this.game.isAttract) {
       if (this.screen === 'settings' || this.screen === 'tagSetup') this.show('title');
+      else if (this.screen === 'online') this.leaveRoom();
       return;
     }
-    if (this.screen === 'result') return;
+    if (this.screen === 'result' || this.screen === 'online') return;
     if (this.screen === 'pause') {
       this.show('none');
       this.game.setPaused(false);
@@ -243,14 +451,17 @@ export class App {
     this.game?.setPaused(true);
     this.game?.hideHud();
     this.music.setMood('title');
+    // ベスト記録はひとりで遊んだとき（ステージと CPU の人数ごと）
     const best = this.loadBest();
-    const prev = best[this.cpuCount] ?? 0;
-    const isBest = r.me.time > prev + 0.05;
+    const key = this.bestKey(this.cpuCount);
+    const prev = best[key] ?? 0;
+    const isBest = !r.online && r.me.time > prev + 0.05;
     if (isBest) {
-      best[this.cpuCount] = r.me.time;
+      best[key] = r.me.time;
       this.saveBest(best);
     }
-    $('resultTitle').textContent = r.solo ? 'けっか' : r.me.winner ? 'かち！' : `${r.me.place} 位`;
+    $('resultTitle').textContent = r.aborted ? 'おしまい' : r.solo ? 'けっか' : r.me.winner ? 'かち！' : `${r.me.place} 位`;
+    $('btnAgain').innerHTML = `<i data-icon="play">${ICONS.play}</i>${r.online ? '部屋へもどる' : 'もういちど'}`;
     $('resultLabel').textContent = '逃げ切った時間';
     $('resultTime').textContent = formatTime(r.me.time);
     $('resultBest').hidden = !isBest;
@@ -269,7 +480,12 @@ export class App {
     this.sfx.play(r.me.winner || isBest ? 'win' : 'blip');
   }
 
-  private loadBest(): Record<number, number> {
+  /** ベスト記録の名前（おもちゃタウンは前からの数字のまま） */
+  private bestKey(cpu: number): string {
+    return this.stageId === 'station' ? `station-${cpu}` : String(cpu);
+  }
+
+  private loadBest(): Record<string, number> {
     try {
       return JSON.parse(localStorage.getItem(BEST_KEY) ?? '{}');
     } catch {
@@ -277,7 +493,7 @@ export class App {
     }
   }
 
-  private saveBest(b: Record<number, number>): void {
+  private saveBest(b: Record<string, number>): void {
     try {
       localStorage.setItem(BEST_KEY, JSON.stringify(b));
     } catch {
@@ -340,4 +556,8 @@ export class App {
       if (ICONS[name]) el.innerHTML = ICONS[name];
     }
   }
+}
+
+function escapeHtml(t: string): string {
+  return t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }

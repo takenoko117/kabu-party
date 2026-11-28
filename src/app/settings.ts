@@ -4,10 +4,15 @@ export interface Settings {
   sfx: number;
   sensitivity: number;
   cpuCount: number;
+  /** 鬼ごっこのステージ */
+  stage: 'town' | 'station';
+  /** オンラインのなまえと合言葉 */
+  playerName: string;
+  roomName: string;
 }
 
 const KEY = 'kabu-party.settings';
-const DEFAULTS: Settings = { music: 0.6, sfx: 0.8, sensitivity: 1, cpuCount: 3 };
+const DEFAULTS: Settings = { music: 0.6, sfx: 0.8, sensitivity: 1, cpuCount: 3, stage: 'town', playerName: '', roomName: '' };
 
 export function loadSettings(): Settings {
   try {

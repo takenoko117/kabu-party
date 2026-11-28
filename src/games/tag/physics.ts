@@ -80,7 +80,7 @@ export class TagPhysics {
     // 問い合わせの索引を作るために 1 回だけ進める（動く剛体はないので以後は不要）
     this.world.step();
 
-    this.playerCtl = this.makeController(STEP_HEIGHT);
+    this.playerCtl = this.makeController(town.stepHeight ?? STEP_HEIGHT);
     this.blueCtl = this.makeController(1.25);
   }
 

@@ -32,7 +32,7 @@ export interface PlayerInput {
 
 export const NO_INPUT: PlayerInput = { mx: 0, mz: 0, sprint: false, jump: false, action: false, aim: { x: 0, y: 0, z: 1 } };
 
-export type HitSource = 'laser' | 'meteor' | 'zone' | 'blue';
+export type HitSource = 'laser' | 'meteor' | 'zone' | 'blue' | 'left';
 
 export interface PlayerSetup {
   name: string;
@@ -75,6 +75,13 @@ export class TagPlayer {
   /** 食べた青鬼の id（食べられたとき） */
   eatenBy = -1;
   input: PlayerInput = NO_INPUT;
+  /**
+   * オンラインで、ほかの人の画面で動かしているかぶくん（位置は通信で届く）。
+   * このシミュレーションでは動かさず、当たり・拾う物・パンチの判定だけをする。
+   */
+  remote = false;
+  /** 通信で届いた「パンチ / ロケット」（次の 1 歩で行う。ロケットの向き） */
+  pendingAction: Vec3 | null = null;
   constructor(
     readonly id: number,
     readonly setup: PlayerSetup,
@@ -193,6 +200,23 @@ export type TagEvent =
   | { t: 'exhausted'; p: number }
   | { t: 'stun_hayato'; h: number };
 
+/**
+ * シミュレーションの役わり。
+ *  - solo: ひとりで全部を計算する
+ *  - host: オンラインのホスト。ハヤト・当たり・CPU・決着を計算する（ほかの人のかぶくんは remote）
+ *  - guest: オンラインのゲスト。自分のかぶくんだけを動かし、ほかはホストの様子（net.ts）で上書きされる
+ */
+export type SimRole = 'solo' | 'host' | 'guest';
+
+/** ふっとばした記録（ホストが、その人の画面へ「ふっとべ」と伝えるため） */
+export interface FlingOrder {
+  p: number;
+  vx: number;
+  vz: number;
+  vy: number;
+  stun: number;
+}
+
 export class TagSim {
   readonly players: TagPlayer[] = [];
   readonly hayatos: Hayato[] = [];
@@ -202,6 +226,10 @@ export class TagSim {
   readonly pickups: Pickup[];
   readonly hearts: Heart[] = [];
   readonly events: TagEvent[] = [];
+  /** この 1 歩でふっとばした人（ホストが送る。送ったら空にする） */
+  readonly flingOrders: FlingOrder[] = [];
+  /** ゲストが押した「パンチ / ロケット」（ホストへ送る。送ったら空にする） */
+  readonly actionRequests: Vec3[] = [];
   readonly rng: Rng;
   /** 試合の経過時間（秒） */
   time = 0;
@@ -218,6 +246,7 @@ export class TagSim {
     readonly physics: TagPhysics,
     setups: readonly PlayerSetup[],
     seed: number,
+    readonly role: SimRole = 'solo',
   ) {
     this.town = physics.town;
     this.rng = new Rng(seed ^ 0x5bd1e995);
@@ -231,7 +260,8 @@ export class TagSim {
       this.players.push(p);
     });
     this.pickups = this.town.rockets.map((r) => ({ pos: { x: r.x, y: 0, z: r.z }, active: true, respawn: 0 }));
-    for (let i = 0; i < C.HAYATO_START; i++) this.spawnHayato('red');
+    // ゲストのハヤトはホストの様子から作る
+    if (role !== 'guest') for (let i = 0; i < C.HAYATO_START; i++) this.spawnHayato('red');
   }
 
   // ------------------------------------------------------------------
@@ -240,8 +270,20 @@ export class TagSim {
 
   step(dt: number = C.SIM_DT): void {
     this.time += dt;
+    if (this.role === 'guest') {
+      // ゲストは自分のかぶくんだけ（ほかはホストの様子で上書きされる）
+      for (const p of this.players) {
+        if (p.remote) this.updatePuppet(p, dt);
+        else this.updatePlayer(p, dt);
+      }
+      this.separatePlayers();
+      return;
+    }
     this.schedule();
-    for (const p of this.players) this.updatePlayer(p, dt);
+    for (const p of this.players) {
+      if (p.remote) this.updatePuppet(p, dt);
+      else this.updatePlayer(p, dt);
+    }
     this.separatePlayers();
     for (const h of [...this.hayatos]) this.updateHayato(h, dt);
     this.separateHayatos();
@@ -433,11 +475,69 @@ export class TagSim {
       p.vy = 0;
     }
 
-    // 行動（パンチ / ロケット）
-    if (inp.action) this.doAction(p);
+    // 行動（パンチ / ロケット）。ゲストはホストに判定してもらう
+    if (inp.action) {
+      if (this.role === 'guest') this.actionRequests.push({ ...inp.aim });
+      else this.doAction(p);
+    }
 
     this.trackStill(p, dt);
+    if (this.role !== 'guest') this.collectPickups(p);
+  }
+
+  /**
+   * 通信で動かしているかぶくん（remote）の 1 歩。位置は applyRemotePose で入るので、時計を進めて、
+   * ホストなら届いたパンチ / ロケットを行い、拾う物を調べる。
+   */
+  private updatePuppet(p: TagPlayer, dt: number): void {
+    p.punchCd = Math.max(0, p.punchCd - dt);
+    p.rocketCd = Math.max(0, p.rocketCd - dt);
+    p.punchAnim = Math.max(0, p.punchAnim - dt * 3);
+    if (p.flinging) {
+      p.flingT += dt;
+      return;
+    }
+    if (!p.alive) return;
+    p.invuln = Math.max(0, p.invuln - dt);
+    if (this.role === 'guest') return;
+    if (p.pendingAction) {
+      p.input = { ...NO_INPUT, aim: p.pendingAction };
+      this.doAction(p);
+      p.input = NO_INPUT;
+      p.pendingAction = null;
+    }
+    this.trackStill(p, dt);
     this.collectPickups(p);
+  }
+
+  /**
+   * 通信で届いた、ほかの人の画面のかぶくんの様子を入れる。
+   * ふっとびの終わりはその人の画面で決まるので、ここで起き上がりの無敵をつける。
+   */
+  applyRemotePose(p: TagPlayer, x: number, y: number, z: number, yaw: number, vx: number, vz: number, vy: number, grounded: boolean, flinging: boolean, sprinting: boolean, stun: number): void {
+    p.pos.x = x;
+    p.pos.y = y;
+    p.pos.z = z;
+    p.yaw = yaw;
+    p.vx = vx;
+    p.vz = vz;
+    p.vy = vy;
+    p.grounded = grounded;
+    p.sprinting = sprinting;
+    if (p.flinging && !flinging) {
+      // 「ふっとべ」が届く前の古い知らせで起き上がらないよう、少し待つ
+      if (p.flingT > 0.6) {
+        p.flinging = false;
+        if (p.alive) p.invuln = Math.max(p.invuln, C.INVULN_TIME);
+        p.stunPending = 0;
+        p.stillAnchor = { x, z };
+        p.stillT = 0;
+      }
+    } else if (!p.flinging && flinging) {
+      p.flinging = true;
+      p.flingT = 0;
+    }
+    if (!p.flinging) p.stun = stun;
   }
 
   private trackStill(p: TagPlayer, dt: number): void {
@@ -450,7 +550,9 @@ export class TagSim {
   }
 
   /** ふっとばす（横の速さ vx, vz と上向きの速さ up） */
-  startFling(p: TagPlayer, vx: number, vz: number, up: number): void {
+  startFling(p: TagPlayer, vx: number, vz: number, up: number, stunPending = 0): void {
+    p.stunPending = stunPending;
+    if (this.role === 'host' && p.remote) this.flingOrders.push({ p: p.id, vx, vz, vy: up, stun: stunPending });
     p.flinging = true;
     p.flingT = 0;
     p.vx = vx;
@@ -512,7 +614,7 @@ export class TagSim {
     if (p.grounded && (p.speed < C.FLING_END_SPEED || wantsControl)) this.endFling(p);
     else if (p.flingT > C.FLING_MAX_TIME && p.grounded) this.endFling(p);
     else if (p.flingT > C.FLING_MAX_TIME + 3) this.endFling(p);
-    if (p.alive) this.collectPickups(p);
+    if (p.alive && this.role !== 'guest') this.collectPickups(p);
   }
 
   private endFling(p: TagPlayer): void {
@@ -545,9 +647,13 @@ export class TagSim {
     this.events.push({ t: 'hit', p: p.id, src, hp: p.hp });
     if (p.hp <= 0) this.knockOut(p, src);
     const l = Math.hypot(dirX, dirZ) || 1;
-    this.startFling(p, (dirX / l) * knock, (dirZ / l) * knock, up);
-    p.stunPending = 0;
+    this.startFling(p, (dirX / l) * knock, (dirZ / l) * knock, up, 0);
     return true;
+  }
+
+  /** オンラインで抜けた人をアウトにする（ふっとばさない） */
+  dropPlayer(p: TagPlayer): void {
+    this.knockOut(p, 'left');
   }
 
   private knockOut(p: TagPlayer, src: HitSource): void {
@@ -581,8 +687,7 @@ export class TagSim {
       p.yaw = Math.atan2(dx, dz);
       const combo = target.stun > 0;
       const k = combo ? C.PUNCH_KNOCK * C.PUNCH_COMBO_MUL : C.PUNCH_KNOCK;
-      this.startFling(target, (dx / l) * k, (dz / l) * k, combo ? C.PUNCH_COMBO_UP : C.PUNCH_KNOCK_UP);
-      target.stunPending = combo ? 0 : C.PUNCH_STUN;
+      this.startFling(target, (dx / l) * k, (dz / l) * k, combo ? C.PUNCH_COMBO_UP : C.PUNCH_KNOCK_UP, combo ? 0 : C.PUNCH_STUN);
       this.events.push({ t: 'punch', p: p.id, target: target.id, combo });
       return;
     }
@@ -639,12 +744,19 @@ export class TagSim {
         const nx = d > 1e-4 ? dx / d : 1;
         const nz = d > 1e-4 ? dz / d : 0;
         const center = C.PLAYER_HALF_HEIGHT + C.PLAYER_RADIUS;
-        const ra = this.physics.move('player', a.collider, a.pos.x, a.pos.y, a.pos.z, -nx * push, 0, -nz * push, center);
-        a.pos.x = ra.x;
-        a.pos.z = ra.z;
-        const rb = this.physics.move('player', b.collider, b.pos.x, b.pos.y, b.pos.z, nx * push, 0, nz * push, center);
-        b.pos.x = rb.x;
-        b.pos.z = rb.z;
+        // 通信で動かしている人は、その人の画面が押し返す（ここでは自分の側だけ動かす）
+        const sa = a.remote ? 0 : b.remote ? 2 : 1;
+        const sb = b.remote ? 0 : a.remote ? 2 : 1;
+        if (sa) {
+          const ra = this.physics.move('player', a.collider, a.pos.x, a.pos.y, a.pos.z, -nx * push * sa, 0, -nz * push * sa, center);
+          a.pos.x = ra.x;
+          a.pos.z = ra.z;
+        }
+        if (sb) {
+          const rb = this.physics.move('player', b.collider, b.pos.x, b.pos.y, b.pos.z, nx * push * sb, 0, nz * push * sb, center);
+          b.pos.x = rb.x;
+          b.pos.z = rb.z;
+        }
       }
     }
   }
@@ -1262,8 +1374,7 @@ export class TagSim {
       const d = Math.hypot(dx, p.pos.y + 0.7 - at.y, dz);
       if (d > C.ROCKET_STUN_RADIUS) continue;
       const l = Math.hypot(dx, dz) || 1;
-      this.startFling(p, (dx / l) * C.ROCKET_KNOCK, (dz / l) * C.ROCKET_KNOCK, 7);
-      p.stunPending = C.ROCKET_STUN;
+      this.startFling(p, (dx / l) * C.ROCKET_KNOCK, (dz / l) * C.ROCKET_KNOCK, 7, C.ROCKET_STUN);
     }
     for (const h of this.hayatos) {
       if (Math.hypot(h.pos.x - at.x, h.pos.y - at.y, h.pos.z - at.z) < C.ROCKET_STUN_RADIUS + h.size / 2) {
@@ -1336,7 +1447,9 @@ export class TagSim {
 
   private updateZone(dt: number): void {
     if (!this.zoneActive) return;
-    this.zoneHalf = Math.max(C.ZONE_MIN / 2, this.zoneHalf - C.ZONE_SPEED * dt);
+    // 広い舞台ほど速く狭める（どの舞台でも同じくらいの時間で最小になる）
+    const speed = C.ZONE_SPEED * Math.max(1, this.town.size / C.TOWN_SIZE);
+    this.zoneHalf = Math.max(C.ZONE_MIN / 2, this.zoneHalf - speed * dt);
     const c = this.town.center;
     for (const p of this.players) {
       if (!p.alive || p.flinging) continue;

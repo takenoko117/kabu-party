@@ -7,6 +7,7 @@
 - `npm run dev`：開発サーバー
 - `npm test`：vitest（node 上で Rapier を動かしてシミュレーションを確かめる）
 - `npm run typecheck` / `npm run build`
+- `cd server && npm run dev`：オンラインの中継サーバー（ws://localhost:8787）。公開は `npm run deploy`（要 `wrangler login`）
 
 変更したら `npm test` と `npm run typecheck` を通すこと。
 
@@ -16,10 +17,14 @@
 - `src/engine/`：描画まわり。`Stage3D` はゲームごとに新しい Scene を作り、終わったら丸ごと捨てる。Engine は共有。
 - `src/audio/`：効果音（jsfxr）と BGM（自作シーケンサー）
 - `src/input/`：キーボード・マウス・タッチ
+- `src/net/`：オンライン。`protocol.ts`（サーバーと共有する通信の形）、`RoomClient.ts`（WebSocket）
+- `server/`：Cloudflare Workers + Durable Objects の中継サーバー。`room.ts` は Cloudflare に依存しない部屋のルール（tests/room.test.ts）
 - `src/games/<ゲーム名>/`：ゲームごとのフォルダ。
   - `config.ts` に数値を集める
   - `sim.ts` は描画に依存しない固定ステップ（1/60 秒）のシミュレーション。結果はイベント（`TagEvent`）で外へ伝える
   - `view.ts` / `hud.ts` がイベントと状態を見て描画する
+  - 鬼ごっこのオンラインはホストが計算する方式。sim の role が `host` / `guest` / `solo`。ほかの画面で動かす人は `remote`（届いた位置で動かす）。`net.ts` が位置（20 Hz）・様子（15 Hz）・パンチを送り合う
+  - `station/`：岐阜駅のボクセル（元のゲームから移植）。`stationLayout.ts` が当たり判定の箱と TownLayout に変える。描画は `engine/VoxelMesh.ts`
 
 ## 約束ごと
 

@@ -85,6 +85,26 @@ export interface TownLayout {
   center: Vec2;
   /** いちばん高い所の y */
   maxHeight: number;
+  /** 歩いて上れる段差（無ければ config の STEP_HEIGHT） */
+  stepHeight?: number;
+  /** ブロックでできた舞台（岐阜駅）。あれば描画はブロックから作る */
+  voxels?: VoxelStage;
+}
+
+/** ブロックでできた舞台の描画用データ */
+export interface VoxelStage {
+  /** ブロックの箱（中身は stage/voxels.ts の VoxelGrid） */
+  grid: { sizeX: number; sizeY: number; sizeZ: number; get(x: number, y: number, z: number): number; topSolidY(x: number, z: number, fromY?: number): number };
+  /** 切り出した範囲の左上（ブロック）と一辺 */
+  x0: number;
+  z0: number;
+  n: number;
+  /** 地面に立つ高さ（ブロックの y）。これが y = 0 になる */
+  ground: number;
+  /** 1 ブロックの大きさ（m） */
+  scale: number;
+  /** 地図に名前を出す場所（m） */
+  landmarks: { name: string; x: number; z: number }[];
 }
 
 const BUILDING_COLORS = ['#ff8fa3', '#ffc078', '#ffe066', '#8ce99a', '#74c0fc', '#b197fc', '#f783ac', '#63e6be', '#ffa94d', '#a5d8ff'];
