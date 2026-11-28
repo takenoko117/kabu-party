@@ -13,7 +13,7 @@ import { CpuBrain } from './cpu';
 import { TagHud } from './hud';
 import { TagPhysics } from './physics';
 import { NO_INPUT, TagSim, clamp, type PlayerSetup, type TagEvent } from './sim';
-import type { RoomClient } from '../../net/RoomClient';
+import type { RoomLink } from '../../net/RoomClient';
 import type { RosterEntry } from '../../net/protocol';
 import { TagNet } from './net';
 import { generateStationLayout } from './station/stationLayout';
@@ -25,7 +25,7 @@ export type TagStageId = 'town' | 'station';
 
 /** オンラインの試合（部屋で「はじめる」が押されたときの中身） */
 export interface TagOnline {
-  client: RoomClient;
+  client: RoomLink;
   /** 遊ぶ人（席の順） */
   players: RosterEntry[];
 }
@@ -178,9 +178,14 @@ export class TagGame {
     return this.net !== null;
   }
 
+  /** ほかの人といっしょの試合か（ひとりなら止めたり早送りしたりできる） */
+  get withOthers(): boolean {
+    return (this.opts.online?.players.length ?? 1) > 1;
+  }
+
   setPaused(p: boolean): void {
     // オンラインでは試合を止められない（操作だけ止める）
-    this.paused = p && !this.net;
+    this.paused = p && !this.withOthers;
     this.svc.input.setEnabled(!p && !this.opts.attract && this.phase !== 'done');
   }
 
@@ -570,7 +575,7 @@ export class TagGame {
   }
 
   toggleFastForward(): boolean {
-    if (this.net) return false;
+    if (this.withOthers) return false;
     this.timeScale = this.timeScale > 1 ? 1 : 4;
     return this.timeScale > 1;
   }

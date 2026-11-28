@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Room } from '../server/src/room';
+import { Room } from '../src/net/room';
+import { LocalRoomClient } from '../src/net/RoomClient';
 import { normalizeRoomName, parseClientMessage, parseServerMessage, ROOM_CAPACITY } from '../src/net/protocol';
 
 describe('オンラインの部屋', () => {
@@ -67,5 +68,22 @@ describe('オンラインの部屋', () => {
     expect(parseServerMessage('{"t":"welcome","slot":2}')).toEqual({ t: 'welcome', slot: 2 });
     expect(normalizeRoomName(' ＫＡＢＵ 123 ')).toBe('kabu123');
     expect(normalizeRoomName('   ')).toBeNull();
+  });
+
+  it('サーバーにつながらないときの部屋でも、CPU を入れてはじめられる', async () => {
+    const c = new LocalRoomClient('たろう');
+    const got: string[] = [];
+    c.listen((m) => got.push(m.t));
+    await Promise.resolve();
+    expect(c.isHost).toBe(true);
+    expect(c.roster).toEqual([{ slot: 0, name: 'たろう' }]);
+    c.send({ t: 'opts', o: { stage: 'station', cpu: 3 } });
+    c.send({ t: 'start' });
+    c.send({ t: 'pos', p: [0, 0, 0, 0, 0, 0, 0, 1, 0] });
+    await Promise.resolve();
+    expect(c.options).toEqual({ stage: 'station', cpu: 3 });
+    expect(got).toContain('start');
+    expect(got).not.toContain('pos');
+    expect(c.phase).toBe('playing');
   });
 });

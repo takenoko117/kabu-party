@@ -11,7 +11,16 @@ ALLOWED_ORIGINS = "https://takenoko117.github.io,http://localhost:5173,http://lo
 name = "ROOMS"
 class_name = "RoomObject"
 
+# 部屋の一覧係（1 つだけ）
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "DirectoryObject"
+
 # 無料プランでは SQLite 版の Durable Object を使う
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["DirectoryObject"]

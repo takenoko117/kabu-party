@@ -42,36 +42,60 @@
   </div>
 </section>
 
-<!-- 鬼ごっこの準備 -->
-<section id="tagSetup" class="screen" hidden>
+<!-- 鬼ごっこ：部屋の一覧 -->
+<section id="rooms" class="screen" hidden>
   <div class="panel wide">
     <button class="icon-btn back" data-back aria-label="もどる"><i data-icon="back"></i></button>
     <h2 class="panel-title">鬼ごっこ</h2>
-    <ol class="rules">
-      <li><b>ハヤトに見つかると</b>、赤い照準の線のあとにレーザー。<b>3 回当たるとアウト</b>。物かげに逃げこもう</li>
-      <li><b>30 秒ごとにハヤトが倍</b>に増える。<b>青鬼</b>（さわると食べられる）・<b>隕石ハヤト</b>（じっとしてると狙われる）・<b>ミサイル</b>（外から狭まる）も来る</li>
-      <li>落ちている<b>ロケット</b>でハヤトをたおすと<b>ハート</b>で回復。となりの人は<b>パンチ</b>でふっとばせる</li>
-      <li>最後まで残った人の<b>かち</b>！</li>
-    </ol>
+    <label class="field name-field"><span>あなたの なまえ</span><input id="playerName" type="text" maxlength="10" autocomplete="nickname" placeholder="かぶくん"></label>
+    <div class="room-head">
+      <h3>あそべる部屋</h3>
+      <span class="live" id="roomsStatus"></span>
+    </div>
+    <ul class="room-list" id="roomList"></ul>
+    <div class="create-row">
+      <input id="newRoomName" type="text" maxlength="16" autocomplete="off" placeholder="新しい部屋の名前" aria-label="新しい部屋の名前">
+      <button class="btn primary" id="btnCreateRoom"><i data-icon="plus"></i>部屋をつくる</button>
+    </div>
+    <p class="error" id="roomsError" role="alert"></p>
+    <p class="note">ひとりで遊びたいときは、部屋をつくって CPU を入れてはじめよう</p>
+  </div>
+</section>
+
+<!-- 鬼ごっこ：部屋の中（はじまるのを待つ） -->
+<section id="lobby" class="screen" hidden>
+  <div class="panel wide">
+    <button class="icon-btn back" id="lobbyBack" aria-label="部屋を出る"><i data-icon="back"></i></button>
+    <h2 class="panel-title" id="lobbyRoom">部屋</h2>
+    <ul class="roster" id="lobbyRoster"></ul>
     <div class="setup-row">
       <span class="setup-label">ステージ</span>
-      <div class="seg" data-stage-pick>
+      <div class="seg" id="lobbyStage">
         <button data-stage="town">おもちゃタウン</button>
         <button data-stage="station">JR岐阜駅</button>
       </div>
     </div>
     <div class="setup-row">
-      <span class="setup-label">いっしょに遊ぶ CPU</span>
+      <span class="setup-label">CPU</span>
       <div class="stepper">
-        <button class="icon-btn" id="cpuMinus" aria-label="へらす"><i data-icon="minus"></i></button>
-        <b id="cpuCount">3</b>
-        <button class="icon-btn" id="cpuPlus" aria-label="ふやす"><i data-icon="plus"></i></button>
+        <button class="icon-btn" id="lobbyCpuMinus" aria-label="へらす"><i data-icon="minus"></i></button>
+        <b id="lobbyCpu">0</b>
+        <button class="icon-btn" id="lobbyCpuPlus" aria-label="ふやす"><i data-icon="plus"></i></button>
       </div>
-      <div class="dots" id="cpuDots"></div>
     </div>
-    <p class="best" id="tagBest"></p>
+    <p class="note" id="lobbyNote"></p>
+    <button class="btn primary big" id="btnLobbyStart"><i data-icon="play"></i>はじめる</button>
     <details class="controls">
-      <summary>あそびかた（そうさ）</summary>
+      <summary>ルール</summary>
+      <ol class="rules">
+        <li><b>ハヤトに見つかると</b>、赤い照準の線のあとにレーザー。<b>3 回当たるとアウト</b>。物かげに逃げこもう</li>
+        <li><b>30 秒ごとにハヤトが倍</b>に増える。<b>青鬼</b>（さわると食べられる）・<b>隕石ハヤト</b>（じっとしてると狙われる）・<b>ミサイル</b>（外から狭まる）も来る</li>
+        <li>落ちている<b>ロケット</b>でハヤトをたおすと<b>ハート</b>で回復。となりの人は<b>パンチ</b>でふっとばせる</li>
+        <li>最後まで残った人の<b>かち</b>！</li>
+      </ol>
+    </details>
+    <details class="controls">
+      <summary>そうさ</summary>
       <div class="ctrl-grid">
         <div><h4>パソコン</h4>
           <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> いどう　<kbd>Shift</kbd> ダッシュ　<kbd>Space</kbd> ジャンプ</p>
@@ -85,46 +109,6 @@
         </div>
       </div>
     </details>
-    <div class="menu row">
-      <button class="btn primary big" id="btnTagStart"><i data-icon="play"></i>はじめる</button>
-      <button class="btn ghost" id="btnOnline"><i data-icon="people"></i>オンラインで遊ぶ</button>
-    </div>
-  </div>
-</section>
-
-<!-- オンライン（部屋に入る・部屋で待つ） -->
-<section id="online" class="screen" hidden>
-  <div class="panel">
-    <button class="icon-btn back" id="onlineBack" aria-label="もどる"><i data-icon="back"></i></button>
-    <h2 class="panel-title">オンライン</h2>
-    <div id="onlineJoin" class="online-box">
-      <p class="note">友だちと<b>同じ合言葉</b>を入れると、同じ部屋で遊べるよ（6 人まで）</p>
-      <label class="field"><span>なまえ</span><input id="onlineName" type="text" maxlength="10" autocomplete="nickname" placeholder="かぶくん"></label>
-      <label class="field"><span>合言葉</span><input id="onlineRoom" type="text" maxlength="16" autocomplete="off" placeholder="たとえば kabu123"></label>
-      <p class="error" id="onlineError" role="alert"></p>
-      <button class="btn primary" id="btnJoin"><i data-icon="play"></i>部屋に入る</button>
-    </div>
-    <div id="onlineLobby" class="online-box" hidden>
-      <p class="room-name">合言葉 <b id="lobbyRoom"></b></p>
-      <ul class="roster" id="lobbyRoster"></ul>
-      <div class="setup-row">
-        <span class="setup-label">ステージ</span>
-        <div class="seg" data-stage-pick data-online>
-          <button data-stage="town">おもちゃタウン</button>
-          <button data-stage="station">JR岐阜駅</button>
-        </div>
-      </div>
-      <div class="setup-row">
-        <span class="setup-label">CPU</span>
-        <div class="stepper">
-          <button class="icon-btn" id="lobbyCpuMinus" aria-label="へらす"><i data-icon="minus"></i></button>
-          <b id="lobbyCpu">0</b>
-          <button class="icon-btn" id="lobbyCpuPlus" aria-label="ふやす"><i data-icon="plus"></i></button>
-        </div>
-      </div>
-      <p class="note" id="lobbyNote"></p>
-      <button class="btn primary big" id="btnLobbyStart"><i data-icon="play"></i>はじめる</button>
-    </div>
   </div>
 </section>
 

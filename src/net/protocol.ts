@@ -3,7 +3,8 @@
  * ブラウザにも Cloudflare にも依存させない。
  *
  * しくみ（参照元のゲームと同じ考え方）
- *  - 合言葉（部屋の名前）が同じ人どうしが 1 つの部屋に入る。最大 6 人。
+ *  - 部屋の名前が同じ人どうしが 1 つの部屋に入る（パスワードはない）。最大 6 人。
+ *    いまある部屋は GET /rooms で一覧できる（部屋のようすは部屋ごとに一覧係へ知らせている）。
  *  - 席の番号がいちばん小さい人がホスト。ホストはハヤト・レーザー・当たり・CPU・決着を計算して、
  *    1 秒に 15 回、その様子（snap）を送る。
  *  - みんなは自分のかぶくんだけを自分の画面で動かし、その位置（pos）を 1 秒に 20 回送る。
@@ -17,7 +18,7 @@ export const ROOM_CAPACITY = 6;
 export const ROOM_IDLE_MS = 3 * 60 * 1000;
 /** 名前の最大文字数 */
 export const NAME_MAX = 10;
-/** 合言葉の最大文字数 */
+/** 部屋の名前の最大文字数 */
 export const ROOM_NAME_MAX = 16;
 /** 1 通のメッセージの最大の長さ（文字） */
 export const MAX_MESSAGE = 48000;
@@ -25,6 +26,10 @@ export const MAX_MESSAGE = 48000;
 export const SNAP_INTERVAL = 1 / 15;
 /** 位置を送る間隔（秒） */
 export const POS_INTERVAL = 1 / 20;
+/** 部屋にいる人が「まだいるよ」と知らせる間隔（ミリ秒）。ロビーで待っている間に部屋が閉じないように */
+export const PING_INTERVAL_MS = 30 * 1000;
+/** 一覧係が、知らせの来なくなった部屋を一覧から消すまでの時間（ミリ秒） */
+export const ROOM_LIST_TTL_MS = ROOM_IDLE_MS + 60 * 1000;
 
 export type StageId = 'town' | 'station';
 export const STAGE_IDS: readonly StageId[] = ['town', 'station'];
@@ -51,8 +56,22 @@ export type PosPacket = number[];
 /** パンチ / ロケット（act）。ロケットを撃つ向き [x, y, z] */
 export type ActPacket = [number, number, number];
 
+/** 一覧に出す部屋のようす */
+export interface RoomSummary {
+  name: string;
+  /** 人の数 */
+  players: number;
+  cpu: number;
+  stage: StageId;
+  phase: RoomPhase;
+  /** ホストの名前 */
+  host: string;
+}
+
 export type ClientMessage =
   | { t: 'hello'; name: string }
+  /** まだいるよ（中継はしない） */
+  | { t: 'ping' }
   | { t: 'opts'; o: RoomOptions }
   | { t: 'start' }
   | { t: 'pos'; p: PosPacket }
@@ -131,6 +150,8 @@ export function parseClientMessage(text: string): ClientMessage | null {
       return { t: 'start' };
     case 'end':
       return { t: 'end' };
+    case 'ping':
+      return { t: 'ping' };
     case 'pos': {
       const p = parseNums(m.p, 9, 9);
       return p ? { t: 'pos', p } : null;
@@ -202,4 +223,27 @@ export function parseServerMessage(text: string): ServerMessage | null {
     default:
       return null;
   }
+}
+
+/** 部屋のようすを確かめる（おかしければ null） */
+export function normalizeSummary(raw: unknown): RoomSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const name = normalizeRoomName(r.name);
+  const o = normalizeOptions({ stage: r.stage, cpu: r.cpu });
+  if (!name || name !== r.name || !o || !isNum(r.players) || (r.phase !== 'lobby' && r.phase !== 'playing')) return null;
+  const players = Math.max(0, Math.min(ROOM_CAPACITY, Math.round(r.players)));
+  if (players === 0) return null;
+  return { name, players, cpu: o.cpu, stage: o.stage, phase: r.phase, host: normalizeName(r.host) ?? '' };
+}
+
+/** GET /rooms の返事を確かめる */
+export function parseRoomList(raw: unknown): RoomSummary[] {
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { rooms?: unknown }).rooms)) return [];
+  const out: RoomSummary[] = [];
+  for (const r of (raw as { rooms: unknown[] }).rooms) {
+    const s = normalizeSummary(r);
+    if (s) out.push(s);
+  }
+  return out;
 }

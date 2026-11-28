@@ -4,7 +4,7 @@
  *  - ホスト: 試合の様子（ハヤト・弾・拾う物・HP・出来事）をまとめて送り、届いたパンチ / ロケットを行う
  *  - ゲスト: 届いた様子でシミュレーションを上書きする（自分のかぶくんの動きだけは自分で計算する）
  */
-import type { RoomClient } from '../../net/RoomClient';
+import type { RoomLink } from '../../net/RoomClient';
 import { POS_INTERVAL, SNAP_INTERVAL, type ServerMessage } from '../../net/protocol';
 import { Hayato, type FlingOrder, type HayatoKind, type HayatoState, type TagEvent, type TagPlayer, type TagSim } from './sim';
 
@@ -53,17 +53,20 @@ export class TagNet {
   private readonly playerTargets = new Map<number, Target & { vx: number; vz: number; vy: number; flags: number; stun: number }>();
   private readonly hayatoTargets = new Map<number, Target>();
   private readonly unlisten: () => void;
+  /** 人がひとりだけ（送る相手がいないので送らない） */
+  private readonly alone: boolean;
   /** ホストがいなくなった（ゲスト）・通信が切れた */
   onHostLeft: (() => void) | null = null;
 
   constructor(
     private readonly sim: TagSim,
-    private readonly client: RoomClient,
+    private readonly client: RoomLink,
     private readonly selfId: number,
     /** 席の番号 → プレイヤーの id */
     private readonly slotToId: Map<number, number>,
     private readonly hostSlot: number,
   ) {
+    this.alone = slotToId.size <= 1;
     this.unlisten = client.listen((m) => this.receive(m));
   }
 
@@ -88,7 +91,7 @@ export class TagNet {
     const me = sim.players[this.selfId];
     // 自分の位置
     this.posT += dt;
-    if (playing && this.posT >= POS_INTERVAL) {
+    if (playing && !this.alone && this.posT >= POS_INTERVAL) {
       this.posT = 0;
       const flags = (me.grounded ? 1 : 0) | (me.flinging ? 2 : 0) | (me.sprinting ? 4 : 0);
       this.client.send({ t: 'pos', p: [r2(me.pos.x), r2(me.pos.y), r2(me.pos.z), r2(me.yaw), r2(me.vx), r2(me.vz), r2(me.vy), flags, r2(me.stun)] });
@@ -101,7 +104,7 @@ export class TagNet {
     // 様子（ホスト → ゲスト）
     if (this.isHost) {
       this.snapT += dt;
-      if (playing && this.snapT >= SNAP_INTERVAL) {
+      if (playing && !this.alone && this.snapT >= SNAP_INTERVAL) {
         this.snapT = 0;
         this.client.send({ t: 'snap', s: this.snapshot() });
       }

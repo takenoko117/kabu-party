@@ -3,23 +3,19 @@ export interface Settings {
   music: number;
   sfx: number;
   sensitivity: number;
-  cpuCount: number;
-  /** 鬼ごっこのステージ */
-  stage: 'town' | 'station';
-  /** オンラインのなまえと合言葉 */
+  /** 部屋で使うなまえ */
   playerName: string;
-  roomName: string;
 }
 
 const KEY = 'kabu-party.settings';
-const DEFAULTS: Settings = { music: 0.6, sfx: 0.8, sensitivity: 1, cpuCount: 3, stage: 'town', playerName: '', roomName: '' };
+const DEFAULTS: Settings = { music: 0.6, sfx: 0.8, sensitivity: 1, playerName: '' };
 
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULTS };
     const s = JSON.parse(raw) as Partial<Settings>;
-    return { ...DEFAULTS, ...s };
+    return { ...DEFAULTS, ...s, playerName: typeof s.playerName === 'string' ? s.playerName : '' };
   } catch {
     return { ...DEFAULTS };
   }

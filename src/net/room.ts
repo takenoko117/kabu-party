@@ -1,6 +1,7 @@
 /**
  * 鬼ごっこの部屋のルール。Cloudflare の API には触らず、入力（入室・退室・メッセージ）から
  * 「誰に何を送るか」を返すだけにして、tests/room.test.ts から確かめられるようにしている。
+ * 中継サーバー（server/src/index.ts）と、サーバーにつながらないときのひとり用の部屋（LocalRoomClient）の両方が使う。
  * 席の番号がいちばん小さい人がホスト。ホストが抜けたら次の人がホストになる（試合中なら試合は終わる）。
  */
 import {
@@ -12,7 +13,8 @@ import {
   type RoomPhase,
   type RosterEntry,
   type ServerMessage,
-} from '../../src/net/protocol';
+  type RoomSummary,
+} from './protocol';
 
 /** 送り先（席番号・全員）。except の席には送らない。raw があればそのまま送る（中継を速くするため） */
 export interface RoomOutput {
@@ -72,6 +74,12 @@ export class Room {
     return { to: 'all', msg: { t: 'roster', host: this.host, phase: this.phase, players: this.roster(), o: this.options } };
   }
 
+  /** 一覧に出すようす（誰もいなければ null） */
+  summary(): RoomSummary | null {
+    if (this.empty) return null;
+    return { name: this.name, players: this.players, cpu: this.options.cpu, stage: this.options.stage, phase: this.phase, host: this.slots[this.host] ?? '' };
+  }
+
   /** 人と CPU を合わせて定員をこえないようにする */
   private fitCpu(): void {
     this.options.cpu = Math.max(0, Math.min(this.options.cpu, ROOM_CAPACITY - this.players));
@@ -119,6 +127,8 @@ export class Room {
       case 'hello':
         this.slots[slot] = msg.name;
         return [this.rosterMsg()];
+      case 'ping':
+        return [];
       case 'opts':
         if (!isHost) return [{ to: slot, msg: { t: 'error', code: 'not_host' } }];
         if (this.phase !== 'lobby') return [];

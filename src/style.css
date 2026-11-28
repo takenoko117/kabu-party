@@ -158,6 +158,26 @@ i[data-icon] { display: inline-block; width: 1.4em; height: 1.4em; flex: none; }
 .roster li em { margin-left: auto; font-style: normal; font-size: 11px; background: var(--sun); border: 2px solid var(--ink); border-radius: 999px; padding: 1px 7px; flex: none; }
 .roster li.me { background: #fff6cf; }
 .roster li.cpu { color: var(--mute); border-style: dashed; }
+.name-field { max-width: 320px; }
+.room-head { display: flex; align-items: baseline; justify-content: space-between; width: 100%; }
+.room-head h3 { margin: 0; font: 400 18px var(--font-display); }
+.live { font-size: 12px; font-weight: 800; color: var(--mute); }
+.room-list { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; max-height: min(42vh, 330px); overflow-y: auto; }
+.room-list li { display: flex; align-items: center; gap: 12px; background: #fff; border: 3px solid var(--ink); border-radius: 16px; padding: 8px 10px 8px 14px; }
+.room-list .info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.room-list .info b { font: 400 18px var(--font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-list .info small { font-size: 12px; font-weight: 800; color: var(--mute); }
+.room-list .count { display: flex; gap: 3px; flex: none; }
+.room-list .count i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ink); background: #e6e9f2; }
+.room-list .count i.p { background: var(--sun); }
+.room-list .count i.c { background: #b8c0d8; }
+.room-list li.busy { background: #eef1f8; }
+.room-list .tag { font-size: 12px; font-weight: 800; border: 2px solid var(--ink); border-radius: 999px; padding: 2px 8px; background: #ffd8d8; flex: none; }
+.room-list .empty { justify-content: center; text-align: center; color: var(--mute); font-weight: 800; font-size: 14px; border-style: dashed; padding: 18px 12px; line-height: 1.6; }
+.create-row { display: flex; gap: 10px; width: 100%; }
+.create-row input { flex: 1; min-width: 0; font: 700 17px var(--font-body); padding: 10px 14px; border: 3px solid var(--ink); border-radius: 14px; background: #fff; color: var(--ink); }
+.create-row input:focus { outline: 4px solid var(--water); outline-offset: 1px; }
+@media (max-width: 520px) { .create-row { flex-direction: column; } .roster { grid-template-columns: 1fr; } }
 .best { margin: 0; font-weight: 800; color: var(--mute); min-height: 1.2em; }
 .controls { width: 100%; background: #fff; border: 3px solid var(--ink); border-radius: 16px; padding: 8px 14px; }
 .controls summary { cursor: pointer; font: 400 15px var(--font-display); padding: 4px 0; }

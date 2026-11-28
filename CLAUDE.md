@@ -17,8 +17,9 @@
 - `src/engine/`：描画まわり。`Stage3D` はゲームごとに新しい Scene を作り、終わったら丸ごと捨てる。Engine は共有。
 - `src/audio/`：効果音（jsfxr）と BGM（自作シーケンサー）
 - `src/input/`：キーボード・マウス・タッチ
-- `src/net/`：オンライン。`protocol.ts`（サーバーと共有する通信の形）、`RoomClient.ts`（WebSocket）
-- `server/`：Cloudflare Workers + Durable Objects の中継サーバー。`room.ts` は Cloudflare に依存しない部屋のルール（tests/room.test.ts）
+- `src/net/`：オンライン。`protocol.ts`（サーバーと共有する通信の形）、`room.ts`（部屋のルール。サーバーとオフラインの部屋で共有）、`RoomClient.ts`（WebSocket の `RoomClient` と、サーバーにつながらないときの `LocalRoomClient`。どちらも `RoomLink`）
+- `server/`：Cloudflare Workers + Durable Objects の中継サーバー。部屋ごとの `RoomObject` と、部屋の一覧係 `DirectoryObject`（ルールは `directory.ts`、tests/directory.test.ts）
+- 鬼ごっこにひとり用のモードはない。タイトル → 部屋の一覧 → 部屋 → 試合 → 結果 → 部屋。ひとりで遊ぶときも部屋をつくって CPU とはじめる
 - `src/games/<ゲーム名>/`：ゲームごとのフォルダ。
   - `config.ts` に数値を集める
   - `sim.ts` は描画に依存しない固定ステップ（1/60 秒）のシミュレーション。結果はイベント（`TagEvent`）で外へ伝える
