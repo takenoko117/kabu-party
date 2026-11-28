@@ -24,6 +24,7 @@ import { buildVoxelStage } from '../../engine/VoxelMesh';
 import { KabukunActor, type KabukunLibrary } from '../../engine/Kabukun';
 import { coloredBox, flat, paint, type Stage3D, INK } from '../../engine/Stage3D';
 import { heart as heartTex, marker as markerTex, scorch as scorchTex, softDot, zoneWall } from '../../engine/textures';
+import { ChainView } from './chainView';
 import * as C from './config';
 import type { Hayato, TagSim } from './sim';
 import { BLOCK_SIZE, streetCenter, type Part, type TownLayout } from './town';
@@ -66,6 +67,8 @@ export class TagView {
   private readonly missiles: { mesh: Mesh; y: number; x: number; z: number; ground: number; active: boolean }[] = [];
   private missileT = 0;
   private readonly root: TransformNode;
+  /** 足かせと鎖（つないでいないときは何も描かない） */
+  private readonly chains: ChainView | null;
   private readonly boltTemplate: Mesh;
   private readonly rocketTemplate: Mesh;
   private readonly meteorTemplate: Mesh;
@@ -98,6 +101,7 @@ export class TagView {
       for (const m of a.allMeshes) stage.castShadow(m, false);
       this.actors.push(a);
     }
+    this.chains = sim.chained ? new ChainView(stage, sim) : null;
 
     // 使い回す形
     this.boltTemplate = MeshBuilder.CreateCapsule('bolt', { radius: 0.2, height: 1.8, tessellation: 8 }, scene);
@@ -589,6 +593,7 @@ export class TagView {
       a.setShadow(hf.heightAt(p.pos.x, p.pos.z, 0.2), p.alive || p.flinging);
     });
 
+    this.chains?.update();
     this.syncHayatos(dt);
     this.syncBolts();
     this.syncRockets();
@@ -925,6 +930,7 @@ export class TagView {
   }
 
   dispose(): void {
+    this.chains?.dispose();
     this.fx.dispose();
     for (const a of this.actors) a.dispose();
     for (const v of this.hayatos.values()) {

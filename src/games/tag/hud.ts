@@ -310,6 +310,18 @@ export class TagHud {
         g.strokeRect(h.warnPos.x * k - r, h.warnPos.z * k - r, r * 2, r * 2);
       }
     }
+    // 足かせの鎖（張っていると赤）
+    for (const [a, b] of sim.chainLinks()) {
+      const taut = Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z) >= C.CHAIN_LENGTH - 0.3;
+      g.strokeStyle = taut ? '#e03e45' : '#59617f';
+      g.lineWidth = 2.5;
+      g.setLineDash([3, 2]);
+      g.beginPath();
+      g.moveTo(a.pos.x * k, a.pos.z * k);
+      g.lineTo(b.pos.x * k, b.pos.z * k);
+      g.stroke();
+      g.setLineDash([]);
+    }
     // 人
     for (const p of sim.players) {
       if (!p.alive || p.id === selfId) continue;

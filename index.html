@@ -55,6 +55,7 @@
     <ul class="room-list" id="roomList"></ul>
     <div class="create-row">
       <input id="newRoomName" type="text" maxlength="16" autocomplete="off" placeholder="新しい部屋の名前" aria-label="新しい部屋の名前">
+      <button class="btn small toggle" id="newRoomChain" aria-pressed="false" title="みんなを鎖でつなぐ"></button>
       <button class="btn primary" id="btnCreateRoom"><i data-icon="plus"></i>部屋をつくる</button>
     </div>
     <p class="error" id="roomsError" role="alert"></p>
@@ -76,6 +77,13 @@
       </div>
     </div>
     <div class="setup-row">
+      <span class="setup-label">足かせと鎖</span>
+      <div class="seg" id="lobbyChain">
+        <button data-chain="off">なし</button>
+        <button data-chain="on">あり</button>
+      </div>
+    </div>
+    <div class="setup-row">
       <span class="setup-label">CPU</span>
       <div class="stepper">
         <button class="icon-btn" id="lobbyCpuMinus" aria-label="へらす"><i data-icon="minus"></i></button>
@@ -91,6 +99,7 @@
         <li><b>ハヤトに見つかると</b>、赤い照準の線のあとにレーザー。<b>3 回当たるとアウト</b>。物かげに逃げこもう</li>
         <li><b>30 秒ごとにハヤトが倍</b>に増える。<b>青鬼</b>（さわると食べられる）・<b>隕石ハヤト</b>（じっとしてると狙われる）・<b>ミサイル</b>（外から狭まる）も来る</li>
         <li>落ちている<b>ロケット</b>でハヤトをたおすと<b>ハート</b>で回復。となりの人は<b>パンチ</b>でふっとばせる</li>
+        <li id="lobbyChainRule"><b>足かせと鎖</b>：みんなが順に鎖でつながる。となりの人とは <b>10 m</b> までしか離れられず、ひとりで走ると相手を引きずって遅くなる。息を合わせて逃げるか、相手をハヤトの前へ引きずっていくか……</li>
         <li>最後まで残った人の<b>かち</b>！</li>
       </ol>
     </details>

@@ -126,4 +126,28 @@ describe('オンラインの同期', () => {
     guest.net.update(C.SIM_DT, true);
     expect(host.sim.players[1].pendingAction).not.toBeNull();
   });
+
+  it('足かせありなら、ゲストが走っても鎖の長さほどしか離れず、ホストの画面でもつながっている', () => {
+    const relay = new FakeRelay();
+    const host = makeSide('host', 0, relay);
+    const guest = makeSide('guest', 1, relay);
+    host.sim.chained = true;
+    guest.sim.chained = true;
+    // CPU は止めておく
+    host.sim.players[2].input = NO_INPUT;
+    guest.sim.players[1].input = { ...NO_INPUT, mx: 1 };
+    for (let i = 0; i < 60 * 5; i++) {
+      host.sim.step(C.SIM_DT);
+      host.sim.events.length = 0;
+      host.sim.hayatos.length = 0;
+      host.net.update(C.SIM_DT, true);
+      guest.sim.step(C.SIM_DT);
+      guest.sim.events.length = 0;
+      guest.net.update(C.SIM_DT, true);
+    }
+    for (const sim of [host.sim, guest.sim]) {
+      const [a, b] = sim.players;
+      expect(Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z)).toBeLessThan(C.CHAIN_LENGTH + 1.5);
+    }
+  });
 });

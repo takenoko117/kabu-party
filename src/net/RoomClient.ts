@@ -61,7 +61,7 @@ abstract class LinkBase {
   host = -1;
   phase: RoomPhase = 'lobby';
   roster: RosterEntry[] = [];
-  options: RoomOptions = { stage: 'town', cpu: 0 };
+  options: RoomOptions = { stage: 'town', cpu: 0, chain: false };
   closed = false;
   onClose: ((reason: string) => void) | null = null;
   protected readonly listeners = new Set<RoomListener>();

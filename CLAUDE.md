@@ -25,6 +25,7 @@
   - `sim.ts` は描画に依存しない固定ステップ（1/60 秒）のシミュレーション。結果はイベント（`TagEvent`）で外へ伝える
   - `view.ts` / `hud.ts` がイベントと状態を見て描画する
   - 鬼ごっこのオンラインはホストが計算する方式。sim の role が `host` / `guest` / `solo`。ほかの画面で動かす人は `remote`（届いた位置で動かす）。`net.ts` が位置（20 Hz）・様子（15 Hz）・パンチを送り合う
+  - 足かせと鎖：部屋の設定 `chain`。sim の `chained` / `chainLinks()` / `pullByChain()`（各画面は自分で動かしている人だけを引く）。見た目は `chainView.ts`
   - `station/`：岐阜駅のボクセル（元のゲームから移植）。`stationLayout.ts` が当たり判定の箱と TownLayout に変える。描画は `engine/VoxelMesh.ts`
 
 ## 約束ごと

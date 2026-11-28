@@ -46,6 +46,8 @@ export interface RoomOptions {
   stage: StageId;
   /** CPU の数（人と合わせて 6 人まで） */
   cpu: number;
+  /** 足かせと鎖でみんなをつなぐか */
+  chain: boolean;
 }
 
 /**
@@ -63,6 +65,8 @@ export interface RoomSummary {
   players: number;
   cpu: number;
   stage: StageId;
+  /** 足かせと鎖でつなぐ部屋か */
+  chain: boolean;
   phase: RoomPhase;
   /** ホストの名前 */
   host: string;
@@ -118,7 +122,8 @@ export function normalizeOptions(raw: unknown): RoomOptions | null {
   const o = raw as Record<string, unknown>;
   const stage = STAGE_IDS.includes(o.stage as StageId) ? (o.stage as StageId) : null;
   if (!stage || !isNum(o.cpu)) return null;
-  return { stage, cpu: Math.max(0, Math.min(ROOM_CAPACITY - 1, Math.round(o.cpu))) };
+  // 足かせは「あり」と送られたときだけ（古いサーバーは送らないので、なし）
+  return { stage, cpu: Math.max(0, Math.min(ROOM_CAPACITY - 1, Math.round(o.cpu))), chain: o.chain === true };
 }
 
 function parseNums(raw: unknown, min: number, max: number): number[] | null {
@@ -230,11 +235,11 @@ export function normalizeSummary(raw: unknown): RoomSummary | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const name = normalizeRoomName(r.name);
-  const o = normalizeOptions({ stage: r.stage, cpu: r.cpu });
+  const o = normalizeOptions({ stage: r.stage, cpu: r.cpu, chain: r.chain });
   if (!name || name !== r.name || !o || !isNum(r.players) || (r.phase !== 'lobby' && r.phase !== 'playing')) return null;
   const players = Math.max(0, Math.min(ROOM_CAPACITY, Math.round(r.players)));
   if (players === 0) return null;
-  return { name, players, cpu: o.cpu, stage: o.stage, phase: r.phase, host: normalizeName(r.host) ?? '' };
+  return { name, players, cpu: o.cpu, stage: o.stage, chain: o.chain, phase: r.phase, host: normalizeName(r.host) ?? '' };
 }
 
 /** GET /rooms の返事を確かめる */

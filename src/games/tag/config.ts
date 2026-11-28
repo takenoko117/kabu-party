@@ -197,3 +197,13 @@ export const PLAYER_COLORS: readonly { hex: string; name: string }[] = [
 
 /** ベスト記録の保存キー（CPU の人数ごと） */
 export const BEST_KEY = 'kabu-party.tag.best';
+
+// ---- 足かせと鎖（部屋で「あり」にしたとき。生きている人どうしを順につなぐ） ----
+/** 鎖の長さ（つながった 2 人は、横にこれ以上離れられない） */
+export const CHAIN_LENGTH = 10;
+/** 鎖が引く強さ（1 秒あたり）。離れすぎた長さ × この値の速さで、相手の方へ引き寄せられる */
+export const CHAIN_STIFFNESS = 7;
+/** 鎖に引っぱられて動く速さの上限（m/s。張った鎖で瞬間移動しないように） */
+export const CHAIN_PULL_MAX = 30;
+/** ふっとんでいる人を鎖が引き戻す強さ（離れすぎた 1 m あたりの加速度 m/s²） */
+export const CHAIN_FLING_PULL = 3;

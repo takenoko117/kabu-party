@@ -228,6 +228,8 @@ export class TagSim {
   readonly events: TagEvent[] = [];
   /** この 1 歩でふっとばした人（ホストが送る。送ったら空にする） */
   readonly flingOrders: FlingOrder[] = [];
+  /** 足かせと鎖でつなぐか（部屋の設定。ひとりなら意味はない） */
+  chained = false;
   /** ゲストが押した「パンチ / ロケット」（ホストへ送る。送ったら空にする） */
   readonly actionRequests: Vec3[] = [];
   readonly rng: Rng;
@@ -276,6 +278,7 @@ export class TagSim {
         if (p.remote) this.updatePuppet(p, dt);
         else this.updatePlayer(p, dt);
       }
+      this.pullByChain(dt);
       this.separatePlayers();
       return;
     }
@@ -284,6 +287,7 @@ export class TagSim {
       if (p.remote) this.updatePuppet(p, dt);
       else this.updatePlayer(p, dt);
     }
+    this.pullByChain(dt);
     this.separatePlayers();
     for (const h of [...this.hayatos]) this.updateHayato(h, dt);
     this.separateHayatos();
@@ -725,6 +729,68 @@ export class TagSim {
       if (Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < C.PUNCH_RANGE && Math.abs(q.pos.y - p.pos.y) < C.PUNCH_HEIGHT) return q;
     }
     return null;
+  }
+
+  // ------------------------------------------------------------------
+  // 足かせと鎖
+  // ------------------------------------------------------------------
+
+  /**
+   * 鎖でつながった 2 人の組。生きている人を順（席の順、そのあと CPU）に並べ、となりどうしをつなぐ。
+   * アウトになった人は外れ、その両どなりがつなぎ直される。
+   */
+  chainLinks(): [TagPlayer, TagPlayer][] {
+    if (!this.chained) return [];
+    const alive = this.players.filter((p) => p.alive);
+    const links: [TagPlayer, TagPlayer][] = [];
+    for (let k = 0; k + 1 < alive.length; k++) links.push([alive[k], alive[k + 1]]);
+    return links;
+  }
+
+  /**
+   * この画面で動かしている人が、鎖の長さより離れていたら相手の方へ引き寄せる（ばね）。
+   * 通信で動かしている人は、その人の画面で同じように引き寄せられるので、互いに引き合うことになる。
+   * ひとりで走ると止まっている相手を引きずって半分くらいの速さに、息を合わせて同じ向きへ走れば速く逃げられる。
+   */
+  private pullByChain(dt: number): void {
+    const links = this.chainLinks();
+    if (!links.length) return;
+    const center = C.PLAYER_HALF_HEIGHT + C.PLAYER_RADIUS;
+    // 先に引く量を全部決めてから動かす（並び順で結果が変わらないように）
+    const moves = new Map<TagPlayer, { x: number; z: number }>();
+    for (const [a, b] of links) {
+      const dx = b.pos.x - a.pos.x;
+      const dz = b.pos.z - a.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= C.CHAIN_LENGTH || d < 1e-6) continue;
+      const nx = dx / d;
+      const nz = dz / d;
+      const over = d - C.CHAIN_LENGTH;
+      for (const [p, sx, sz] of [
+        [a, nx, nz],
+        [b, -nx, -nz],
+      ] as const) {
+        if (p.remote) continue;
+        if (p.flinging) {
+          // ふっとび中: 相手の方へ加速する（相手を引きずって一緒に飛ぶ）
+          const acc = Math.min(over * C.CHAIN_FLING_PULL, C.CHAIN_PULL_MAX * 2) * dt;
+          p.vx += sx * acc;
+          p.vz += sz * acc;
+          continue;
+        }
+        // 歩き・走り: 相手の方へ引き寄せる（自分の勢いは消さない）。壁は抜けない
+        const speed = Math.min(over * C.CHAIN_STIFFNESS, C.CHAIN_PULL_MAX) * dt;
+        const m = moves.get(p) ?? { x: 0, z: 0 };
+        m.x += sx * speed;
+        m.z += sz * speed;
+        moves.set(p, m);
+      }
+    }
+    for (const [p, m] of moves) {
+      const r = this.physics.move('player', p.collider, p.pos.x, p.pos.y, p.pos.z, m.x, 0, m.z, center);
+      p.pos.x = r.x;
+      p.pos.z = r.z;
+    }
   }
 
   /** 人どうしが重ならないよう押し合う */

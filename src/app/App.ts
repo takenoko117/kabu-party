@@ -13,7 +13,7 @@ import { PLAYER_COLORS } from '../games/tag/config';
 import { initRapier } from '../games/tag/physics';
 import { TagGame, formatTime, type TagResult, type TagStageId } from '../games/tag/TagGame';
 import { Input } from '../input/Input';
-import { ROOM_CAPACITY, normalizeName, normalizeRoomName, type RoomSummary, type RosterEntry, type ServerMessage } from '../net/protocol';
+import { ROOM_CAPACITY, normalizeName, normalizeRoomName, type RoomOptions, type RoomSummary, type RosterEntry, type ServerMessage } from '../net/protocol';
 import { LocalRoomClient, RoomClient, fetchRooms, type RoomLink } from '../net/RoomClient';
 import { ICONS, type IconName } from './icons';
 import { loadSettings, saveSettings, type Settings } from './settings';
@@ -66,7 +66,9 @@ export class App {
   /** サーバーにつながらない（この端末だけの部屋で遊ぶ） */
   private offline = false;
   /** ホストが送ったばかりで、まだ返事が来ていない部屋の設定 */
-  private pendingOpts: { stage: TagStageId; cpu: number } | null = null;
+  private pendingOpts: RoomOptions | null = null;
+  /** これからつくる部屋を足かせありにするか */
+  private newRoomChain = false;
   private pendingAt = 0;
   private readonly modelUrl = `${import.meta.env.BASE_URL}models/kabukun.glb`;
 
@@ -187,6 +189,16 @@ export class App {
     const nameInput = $<HTMLInputElement>('playerName');
     nameInput.addEventListener('change', () => this.saveName());
     click('btnCreateRoom', () => void this.createRoom());
+    click('newRoomChain', () => {
+      this.newRoomChain = !this.newRoomChain;
+      this.renderChainToggle();
+    });
+    for (const b of $('lobbyChain').querySelectorAll<HTMLButtonElement>('[data-chain]')) {
+      b.addEventListener('click', () => {
+        this.sfx?.play('click');
+        this.setRoomOptions({ chain: b.dataset.chain === 'on' });
+      });
+    }
     $('newRoomName').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') void this.createRoom();
     });
@@ -259,6 +271,7 @@ export class App {
     }
     $<HTMLInputElement>('playerName').value = this.settings.playerName;
     $('roomsError').textContent = '';
+    this.renderChainToggle();
     this.renderRooms();
     this.show('rooms');
   }
@@ -312,17 +325,25 @@ export class App {
         const dots = Array.from({ length: ROOM_CAPACITY }, (_, i) => `<i class="${i < r.players ? 'p' : i < r.players + r.cpu ? 'c' : ''}"></i>`).join('');
         const state = r.phase === 'playing' ? '<span class="tag">あそんでいる</span>' : full ? '<span class="tag">まんいん</span>' : '';
         return `<li class="${busy ? 'busy' : ''}">
-          <span class="info"><b>${escapeHtml(r.name)}</b><small>${STAGE_NAMES[r.stage]} ・ ホスト ${escapeHtml(r.host)} ・ ${r.players} 人${r.cpu ? ` + CPU ${r.cpu}` : ''}</small></span>
+          <span class="info"><b>${escapeHtml(r.name)}</b><small>${STAGE_NAMES[r.stage]}${r.chain ? ' ・ 足かせあり' : ''} ・ ホスト ${escapeHtml(r.host)} ・ ${r.players} 人${r.cpu ? ` + CPU ${r.cpu}` : ''}</small></span>
           <span class="count" aria-hidden="true">${dots}</span>${state}
           <button class="btn small${busy ? '' : ' primary'}" data-join="${escapeHtml(r.name)}"${busy ? ' disabled' : ''}>入る</button></li>`;
       })
       .join('');
   }
 
+  /** 部屋をつくるときの「足かせ」ボタン */
+  private renderChainToggle(): void {
+    const b = $('newRoomChain');
+    b.classList.toggle('on', this.newRoomChain);
+    b.setAttribute('aria-pressed', String(this.newRoomChain));
+    b.innerHTML = `<i data-icon="chain">${ICONS.chain}</i>足かせ <b>${this.newRoomChain ? 'あり' : 'なし'}</b>`;
+  }
+
   private async createRoom(): Promise<void> {
     this.saveName();
     if (this.offline) {
-      this.enterRoom(new LocalRoomClient(this.playerName()));
+      this.enterRoom(new LocalRoomClient(this.playerName()), this.newRoomChain);
       return;
     }
     const input = $<HTMLInputElement>('newRoomName');
@@ -337,17 +358,18 @@ export class App {
       return;
     }
     input.value = '';
-    await this.joinRoom(name);
+    await this.joinRoom(name, this.newRoomChain);
   }
 
-  private async joinRoom(name: string): Promise<void> {
+  /** 部屋に入る。chain は自分でつくった部屋の足かせの設定（入るだけのときは無し） */
+  private async joinRoom(name: string, chain?: boolean): Promise<void> {
     if (this.joining || this.room) return;
     this.saveName();
     this.joining = true;
     $('roomsError').textContent = 'つないでいます…';
     ($('btnCreateRoom') as HTMLButtonElement).disabled = true;
     try {
-      this.enterRoom(await RoomClient.connect(name, this.playerName()));
+      this.enterRoom(await RoomClient.connect(name, this.playerName()), chain);
     } catch (e) {
       $('roomsError').textContent = e instanceof Error ? e.message : 'つなげませんでした';
     } finally {
@@ -356,12 +378,14 @@ export class App {
     }
   }
 
-  private enterRoom(c: RoomLink): void {
+  private enterRoom(c: RoomLink, chain?: boolean): void {
     this.room = c;
     this.pendingOpts = null;
     this.roomUnlisten = c.listen((m) => this.onRoomMessage(m));
     c.onClose = (reason) => this.onRoomClosed(reason);
     $('roomsError').textContent = '';
+    // 新しくつくった部屋（自分ひとりのホスト）なら、選んだ足かせの設定にする
+    if (chain !== undefined && c.isHost && c.roster.length <= 1 && c.options.chain !== chain) this.setRoomOptions({ chain });
     this.openLobby();
   }
 
@@ -401,22 +425,22 @@ export class App {
     if (m.t === 'roster') {
       const p = this.pendingOpts;
       // 送った設定が反映されたら（または返事が遅すぎたら）忘れる
-      if (p && ((m.o.stage === p.stage && m.o.cpu === p.cpu) || performance.now() - this.pendingAt > 1500)) this.pendingOpts = null;
+      if (p && ((m.o.stage === p.stage && m.o.cpu === p.cpu && m.o.chain === p.chain) || performance.now() - this.pendingAt > 1500)) this.pendingOpts = null;
       if (this.screen === 'lobby') this.renderLobby();
     } else if (m.t === 'start') {
-      void this.startGame(m.seed, m.players, m.o.stage, m.o.cpu);
+      void this.startGame(m.seed, m.players, m.o);
     } else if (m.t === 'error' && m.code === 'not_host') {
       $('lobbyNote').textContent = 'ホストだけが決められます';
     }
   }
 
   /** 部屋の設定（送ったばかりの設定があればそちら） */
-  private lobbyOptions(): { stage: TagStageId; cpu: number } {
+  private lobbyOptions(): RoomOptions {
     if (this.pendingOpts && performance.now() - this.pendingAt < 1500) return this.pendingOpts;
-    return this.room?.options ?? { stage: 'town', cpu: 0 };
+    return this.room?.options ?? { stage: 'town', cpu: 0, chain: false };
   }
 
-  private setRoomOptions(patch: Partial<{ stage: TagStageId; cpu: number }>): void {
+  private setRoomOptions(patch: Partial<RoomOptions>): void {
     const c = this.room;
     if (!c?.isHost) return;
     const o = { ...this.lobbyOptions(), ...patch };
@@ -442,6 +466,12 @@ export class App {
       b.classList.toggle('on', b.dataset.stage === c.options.stage);
       b.disabled = !host;
     }
+    const o = this.lobbyOptions();
+    for (const b of $('lobbyChain').querySelectorAll<HTMLButtonElement>('[data-chain]')) {
+      b.classList.toggle('on', (b.dataset.chain === 'on') === o.chain);
+      b.disabled = !host;
+    }
+    $('lobbyChainRule').hidden = !o.chain;
     $('lobbyCpu').textContent = `${c.options.cpu}`;
     ($('lobbyCpuMinus') as HTMLButtonElement).disabled = !host;
     ($('lobbyCpuPlus') as HTMLButtonElement).disabled = !host;
@@ -455,16 +485,17 @@ export class App {
             ? c.local
               ? 'CPU を入れると、最後のひとりを目指す勝負になるよ'
               : '友だちが来るのを待つか、CPU を入れてはじめよう'
-            : `${STAGE_NAMES[c.options.stage]}で ${total} 人の鬼ごっこ！`
+            : `${STAGE_NAMES[c.options.stage]}で ${total} 人の${c.options.chain ? '足かせ' : ''}鬼ごっこ！`
           : 'ホストがはじめるのを待っています…';
   }
 
-  private async startGame(seed: number, players: RosterEntry[], stage: TagStageId, cpu: number): Promise<void> {
+  private async startGame(seed: number, players: RosterEntry[], o: RoomOptions): Promise<void> {
     const c = this.room;
     if (!c) return;
+    const { stage, cpu, chain } = o;
     this.show('loading');
     $('loadingText').textContent = stage === 'station' ? '岐阜駅を つくっています…' : 'まちを つくっています…';
-    await this.swapGame(() => TagGame.create(this.services(), { cpuCount: cpu, attract: false, seed, stage, online: { client: c, players } }));
+    await this.swapGame(() => TagGame.create(this.services(), { cpuCount: cpu, attract: false, seed, stage, chain, online: { client: c, players } }));
     const g = this.game!;
     this.show('none');
     document.body.classList.add('playing');

@@ -24,7 +24,7 @@ export interface RoomOutput {
   raw?: string;
 }
 
-const DEFAULT_OPTIONS: RoomOptions = { stage: 'town', cpu: 0 };
+const DEFAULT_OPTIONS: RoomOptions = { stage: 'town', cpu: 0, chain: false };
 
 export class Room {
   phase: RoomPhase = 'lobby';
@@ -77,7 +77,8 @@ export class Room {
   /** 一覧に出すようす（誰もいなければ null） */
   summary(): RoomSummary | null {
     if (this.empty) return null;
-    return { name: this.name, players: this.players, cpu: this.options.cpu, stage: this.options.stage, phase: this.phase, host: this.slots[this.host] ?? '' };
+    const o = this.options;
+    return { name: this.name, players: this.players, cpu: o.cpu, stage: o.stage, chain: o.chain, phase: this.phase, host: this.slots[this.host] ?? '' };
   }
 
   /** 人と CPU を合わせて定員をこえないようにする */

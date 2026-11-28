@@ -46,6 +46,6 @@ export class Directory {
     return [...this.entries.values()]
       .sort((a, b) => open(a) - open(b) || b.players - a.players || a.name.localeCompare(b.name))
       .slice(0, LIST_MAX)
-      .map(({ name, players, cpu, stage, phase, host }) => ({ name, players, cpu, stage, phase, host }));
+      .map(({ name, players, cpu, stage, chain, phase, host }) => ({ name, players, cpu, stage, chain, phase, host }));
   }
 }

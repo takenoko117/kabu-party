@@ -10,7 +10,7 @@ describe('部屋の一覧', () => {
     r.join(0);
     r.message(0, { t: 'hello', name: 'たろう' }, 0);
     d.update('かぶ部屋', r.summary(), 0);
-    expect(d.list(0)).toEqual([{ name: 'かぶ部屋', players: 1, cpu: 0, stage: 'town', phase: 'lobby', host: 'たろう' }]);
+    expect(d.list(0)).toEqual([{ name: 'かぶ部屋', players: 1, cpu: 0, stage: 'town', chain: false, phase: 'lobby', host: 'たろう' }]);
     r.leave(0, 1);
     expect(r.summary()).toBeNull();
     d.update('かぶ部屋', r.summary(), 1);
@@ -21,7 +21,7 @@ describe('部屋の一覧', () => {
     const d = new Directory();
     d.update('playing', { name: 'playing', players: 3, cpu: 0, stage: 'town', phase: 'playing', host: 'a' }, 0);
     d.update('full', { name: 'full', players: ROOM_CAPACITY, cpu: 0, stage: 'town', phase: 'lobby', host: 'b' }, 0);
-    d.update('open', { name: 'open', players: 1, cpu: 2, stage: 'station', phase: 'lobby', host: 'c' }, 10);
+    d.update('open', { name: 'open', players: 1, cpu: 2, stage: 'station', chain: true, phase: 'lobby', host: 'c' }, 10);
     expect(d.list(10).map((r) => r.name)).toEqual(['open', 'full', 'playing']);
     expect(d.list(ROOM_LIST_TTL_MS + 5).map((r) => r.name)).toEqual(['open']);
   });
@@ -31,8 +31,8 @@ describe('部屋の一覧', () => {
     d.update('a', { name: 'b', players: 1, cpu: 0, stage: 'town', phase: 'lobby', host: '' }, 0);
     d.update('c', { name: 'c', players: 1, cpu: 0, stage: 'moon', phase: 'lobby', host: '' }, 0);
     expect(d.list(0)).toEqual([]);
-    expect(parseRoomList({ rooms: [{ name: 'x', players: 2, cpu: 1, stage: 'town', phase: 'lobby', host: '<b>' }, 'bad'] })).toEqual([
-      { name: 'x', players: 2, cpu: 1, stage: 'town', phase: 'lobby', host: 'b' },
+    expect(parseRoomList({ rooms: [{ name: 'x', players: 2, cpu: 1, stage: 'town', chain: true, phase: 'lobby', host: '<b>' }, 'bad'] })).toEqual([
+      { name: 'x', players: 2, cpu: 1, stage: 'town', chain: true, phase: 'lobby', host: 'b' },
     ]);
     expect(parseRoomList(null)).toEqual([]);
   });

@@ -30,8 +30,8 @@ describe('オンラインの部屋', () => {
     r.join(0);
     r.join(0);
     expect(r.message(1, { t: 'start' }, 0)[0].msg).toEqual({ t: 'error', code: 'not_host' });
-    r.message(0, { t: 'opts', o: { stage: 'station', cpu: 9 } }, 0);
-    expect(r.options).toEqual({ stage: 'station', cpu: ROOM_CAPACITY - 2 });
+    r.message(0, { t: 'opts', o: { stage: 'station', cpu: 9, chain: true } }, 0);
+    expect(r.options).toEqual({ stage: 'station', cpu: ROOM_CAPACITY - 2, chain: true });
     const out = r.message(0, { t: 'start' }, 0);
     expect(out[0].msg.t).toBe('start');
     expect(r.phase).toBe('playing');
@@ -77,11 +77,11 @@ describe('オンラインの部屋', () => {
     await Promise.resolve();
     expect(c.isHost).toBe(true);
     expect(c.roster).toEqual([{ slot: 0, name: 'たろう' }]);
-    c.send({ t: 'opts', o: { stage: 'station', cpu: 3 } });
+    c.send({ t: 'opts', o: { stage: 'station', cpu: 3, chain: true } });
     c.send({ t: 'start' });
     c.send({ t: 'pos', p: [0, 0, 0, 0, 0, 0, 0, 1, 0] });
     await Promise.resolve();
-    expect(c.options).toEqual({ stage: 'station', cpu: 3 });
+    expect(c.options).toEqual({ stage: 'station', cpu: 3, chain: true });
     expect(got).toContain('start');
     expect(got).not.toContain('pos');
     expect(c.phase).toBe('playing');

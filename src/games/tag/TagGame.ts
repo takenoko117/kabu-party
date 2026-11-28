@@ -40,6 +40,8 @@ export interface TagOptions {
   stage?: TagStageId;
   /** オンラインで遊ぶとき */
   online?: TagOnline;
+  /** 足かせと鎖でつなぐ */
+  chain?: boolean;
 }
 
 export interface TagResultRow {
@@ -134,6 +136,7 @@ export class TagGame {
     const hostSlot = online ? online.players[0].slot : -1;
     const role = !online ? 'solo' : online.client.slot === hostSlot ? 'host' : 'guest';
     this.sim = new TagSim(physics, setups, seed, role);
+    this.sim.chained = !!opts.chain && setups.length > 1;
     this.selfId = opts.attract ? -1 : online ? (slotToId.get(online.client.slot) ?? 0) : 0;
     for (const p of this.sim.players) {
       // ほかの画面で動かしている人は、届いた位置で動かす（ゲストには CPU もそう）
@@ -240,7 +243,7 @@ export class TagGame {
     if (left <= 0) {
       this.phase = 'play';
       this.phaseT = 0;
-      this.hud.countdown('にげろ！');
+      this.hud.countdown(this.sim.chained ? '鎖でつながった！ にげろ！' : 'にげろ！');
       this.svc.sfx.play('go');
       setTimeout(() => this.hud.countdown(null), 900);
     }

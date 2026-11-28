@@ -22,6 +22,7 @@ export const ICONS = {
   eye: S('<path d="M4 24c5-9 12-13 20-13s15 4 20 13c-5 9-12 13-20 13S9 33 4 24z" fill="#fff"/><circle cx="24" cy="24" r="6" fill="#1d2546"/>'),
   ff: S('<path d="M6 12l16 12-16 12zM24 12l16 12-16 12z" fill="#fff"/>'),
   lock: S('<rect x="10" y="21" width="28" height="20" rx="4" fill="#fff"/><path d="M16 21v-6a8 8 0 0116 0v6"/>'),
+  chain: S('<rect x="5" y="17" width="16" height="12" rx="6" fill="#fff"/><rect x="27" y="17" width="16" height="12" rx="6" fill="#fff"/><path d="M17 23h14"/>'),
   minus: S('<path d="M12 24h24"/>'),
   plus: S('<path d="M12 24h24M24 12v24"/>'),
 } as const;

@@ -174,7 +174,10 @@ i[data-icon] { display: inline-block; width: 1.4em; height: 1.4em; flex: none; }
 .room-list li.busy { background: #eef1f8; }
 .room-list .tag { font-size: 12px; font-weight: 800; border: 2px solid var(--ink); border-radius: 999px; padding: 2px 8px; background: #ffd8d8; flex: none; }
 .room-list .empty { justify-content: center; text-align: center; color: var(--mute); font-weight: 800; font-size: 14px; border-style: dashed; padding: 18px 12px; line-height: 1.6; }
-.create-row { display: flex; gap: 10px; width: 100%; }
+.create-row { display: flex; gap: 10px; width: 100%; align-items: center; }
+.btn.toggle { flex: none; white-space: nowrap; }
+.btn.toggle b { font-weight: 800; }
+.btn.toggle.on { background: var(--sun); }
 .create-row input { flex: 1; min-width: 0; font: 700 17px var(--font-body); padding: 10px 14px; border: 3px solid var(--ink); border-radius: 14px; background: #fff; color: var(--ink); }
 .create-row input:focus { outline: 4px solid var(--water); outline-offset: 1px; }
 @media (max-width: 520px) { .create-row { flex-direction: column; } .roster { grid-template-columns: 1fr; } }
