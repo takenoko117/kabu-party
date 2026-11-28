@@ -1,0 +1,28 @@
+{
+  "name": "kabu-party",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.38.0",
+    "@babylonjs/loaders": "^9.38.0",
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@fontsource/m-plus-rounded-1c": "^5.3.0",
+    "@fontsource/mochiy-pop-one": "^5.3.0",
+    "howler": "^2.2.4",
+    "jsfxr": "^1.4.1"
+  },
+  "devDependencies": {
+    "@types/howler": "^2.2.13",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

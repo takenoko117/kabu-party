@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#a9e0ff">
+<meta name="description" content="かぶくんを操作して遊ぶ、ブラウザのパーティーゲーム集。第1弾は鬼ごっこ。">
+<title>かぶくんパーティー</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 58c-14 0-24-9-24-21 0-10 8-17 24-17s24 7 24 17c0 12-10 21-24 21z' fill='%23fff' stroke='%231d2546' stroke-width='4'/%3E%3Cpath d='M32 20c-2-8-8-12-14-12 0 6 6 12 14 12zM32 20c2-8 8-12 14-12 0 6-6 12-14 12z' fill='%2351cf66' stroke='%231d2546' stroke-width='3'/%3E%3Ccircle cx='25' cy='36' r='3' fill='%231d2546'/%3E%3Ccircle cx='39' cy='36' r='3' fill='%231d2546'/%3E%3C/svg%3E">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="dim"></div>
+
+<!-- 読み込み中 -->
+<section id="loading" class="screen">
+  <div class="loader">
+    <div class="bounce"><i></i><i></i><i></i></div>
+    <p id="loadingText">じゅんびちゅう…</p>
+  </div>
+</section>
+
+<!-- タイトル（ミニゲームを選ぶ） -->
+<section id="title" class="screen" hidden>
+  <header class="logo">
+    <span class="logo-sub">みんなで あそぶ ミニゲーム集</span>
+    <h1><span class="outline l1">かぶくん</span><span class="outline l2">パーティー</span></h1>
+  </header>
+  <div class="cards" id="gameCards">
+    <button class="card play" data-game="tag">
+      <span class="badge">第1弾</span>
+      <span class="card-art art-tag" aria-hidden="true"></span>
+      <b>鬼ごっこ</b>
+      <small>ハヤトから にげきれ！</small>
+    </button>
+    <div class="card locked"><span class="card-art art-lock" data-icon="lock"></span><b>だるまさんが ころんだ</b><small>じゅんびちゅう</small></div>
+    <div class="card locked"><span class="card-art art-lock" data-icon="lock"></span><b>イス取りゲーム</b><small>じゅんびちゅう</small></div>
+    <div class="card locked"><span class="card-art art-lock" data-icon="lock"></span><b>たまいれ</b><small>じゅんびちゅう</small></div>
+  </div>
+  <div class="title-foot">
+    <button class="btn ghost small" id="btnSettings"><i data-icon="sound"></i>音の設定</button>
+  </div>
+</section>
+
+<!-- 鬼ごっこの準備 -->
+<section id="tagSetup" class="screen" hidden>
+  <div class="panel wide">
+    <button class="icon-btn back" data-back aria-label="もどる"><i data-icon="back"></i></button>
+    <h2 class="panel-title">鬼ごっこ</h2>
+    <ol class="rules">
+      <li><b>ハヤトに見つかると</b>、赤い照準の線のあとにレーザー。<b>3 回当たるとアウト</b>。物かげに逃げこもう</li>
+      <li><b>30 秒ごとにハヤトが倍</b>に増える。<b>青鬼</b>（さわると食べられる）・<b>隕石ハヤト</b>（じっとしてると狙われる）・<b>ミサイル</b>（外から狭まる）も来る</li>
+      <li>落ちている<b>ロケット</b>でハヤトをたおすと<b>ハート</b>で回復。となりの人は<b>パンチ</b>でふっとばせる</li>
+      <li>最後まで残った人の<b>かち</b>！</li>
+    </ol>
+    <div class="setup-row">
+      <span class="setup-label">いっしょに遊ぶ CPU</span>
+      <div class="stepper">
+        <button class="icon-btn" id="cpuMinus" aria-label="へらす"><i data-icon="minus"></i></button>
+        <b id="cpuCount">3</b>
+        <button class="icon-btn" id="cpuPlus" aria-label="ふやす"><i data-icon="plus"></i></button>
+      </div>
+      <div class="dots" id="cpuDots"></div>
+    </div>
+    <p class="best" id="tagBest"></p>
+    <details class="controls">
+      <summary>あそびかた（そうさ）</summary>
+      <div class="ctrl-grid">
+        <div><h4>パソコン</h4>
+          <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> いどう　<kbd>Shift</kbd> ダッシュ　<kbd>Space</kbd> ジャンプ</p>
+          <p>マウス 見回す（画面をクリックで固定）　<kbd>Q</kbd><kbd>E</kbd> 回す</p>
+          <p>左クリック / <kbd>F</kbd> パンチ・ロケット　<kbd>Esc</kbd> ひとやすみ</p>
+        </div>
+        <div><h4>スマホ</h4>
+          <p>左がわをなぞる いどう（たおしきるとダッシュ）</p>
+          <p>右がわをなぞる 見回す　右がわをタップ パンチ・ロケット</p>
+          <p>右下のボタン ジャンプ・ダッシュ</p>
+        </div>
+      </div>
+    </details>
+    <button class="btn primary big" id="btnTagStart"><i data-icon="play"></i>はじめる</button>
+  </div>
+</section>
+
+<!-- 鬼ごっこの画面の表示 -->
+<div id="tagHud" hidden>
+  <div class="hud-top">
+    <div class="chip" id="timeChip"><i data-icon="clock"></i><b id="timeVal">0:00</b></div>
+    <div class="chip" id="aliveChip"><i data-icon="people"></i><b id="aliveVal">1</b></div>
+    <div class="chip hp" id="hpBox"></div>
+    <div class="chip" id="rocketChip"><i data-icon="rocket"></i><b id="rocketVal">0</b></div>
+  </div>
+  <div class="map-wrap"><canvas id="minimap" width="300" height="300"></canvas></div>
+  <ul id="feed"></ul>
+  <div id="alert"></div>
+  <div id="announce"></div>
+  <div id="countdown"></div>
+  <div id="crosshair"><i></i></div>
+  <div id="labels"></div>
+  <div class="hud-bottom">
+    <div id="hint"></div>
+    <div id="stamina"><div class="cells"></div><span class="stamina-text">ダッシュ</span></div>
+  </div>
+  <div id="touchPad">
+    <button class="tbtn action" id="btnAction" aria-label="パンチ・ロケット"><i data-icon="punch"></i></button>
+    <button class="tbtn sprint" id="btnSprint" aria-label="ダッシュ"><i data-icon="dash"></i></button>
+    <button class="tbtn jump" id="btnJump" aria-label="ジャンプ"><i data-icon="jump"></i></button>
+  </div>
+  <button class="icon-btn pause-btn" id="btnPause" aria-label="ひとやすみ"><i data-icon="pause"></i></button>
+  <div id="spectate" hidden>
+    <span class="spec-tag"><i data-icon="eye"></i>観戦中</span>
+    <button class="icon-btn small" id="specPrev" aria-label="前の人"><i data-icon="back"></i></button>
+    <b class="who"></b>
+    <button class="icon-btn small flip" id="specNext" aria-label="次の人"><i data-icon="back"></i></button>
+    <button class="btn small" id="specFast"><i data-icon="ff"></i>早送り</button>
+    <button class="btn small primary" id="specEnd">結果へ</button>
+  </div>
+  <div id="hurtFx"></div>
+  <div id="dangerFx"></div>
+</div>
+<div id="stick" hidden><div id="stickKnob"></div></div>
+
+<!-- ひとやすみ -->
+<section id="pause" class="screen" hidden>
+  <div class="panel">
+    <h2 class="panel-title">ひとやすみ</h2>
+    <div class="menu">
+      <button class="btn primary" id="btnResume"><i data-icon="play"></i>つづける</button>
+      <button class="btn" id="btnRestart">やりなおす</button>
+      <button class="btn ghost" id="btnQuit">タイトルへ</button>
+    </div>
+    <div class="sliders" data-settings></div>
+  </div>
+</section>
+
+<!-- 音の設定（タイトルから） -->
+<section id="settings" class="screen" hidden>
+  <div class="panel">
+    <button class="icon-btn back" data-back aria-label="もどる"><i data-icon="back"></i></button>
+    <h2 class="panel-title">設定</h2>
+    <div class="sliders" data-settings></div>
+  </div>
+</section>
+
+<!-- 結果 -->
+<section id="result" class="screen" hidden>
+  <div class="panel">
+    <h2 class="panel-title" id="resultTitle">けっか</h2>
+    <p class="result-time"><span id="resultLabel">逃げ切った時間</span><b id="resultTime">0:00.0</b><em id="resultBest" hidden>ベスト記録！</em></p>
+    <ol class="ranking" id="ranking"></ol>
+    <div class="menu row">
+      <button class="btn primary" id="btnAgain"><i data-icon="play"></i>もういちど</button>
+      <button class="btn ghost" id="btnToTitle">タイトルへ</button>
+    </div>
+  </div>
+</section>
+
+<p id="rotateHint">画面を横にすると遊びやすいよ</p>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
